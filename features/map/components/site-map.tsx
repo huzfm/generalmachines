@@ -93,6 +93,8 @@ export default function SiteMap() {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const rotateTargetRef = useRef<number | null>(null);
+  /** OSM buildings are on the map (so the basemap fallback stays hidden while a later area loads). */
+  const contextLoadedRef = useRef(false);
   const drawRef = useRef<TerraDraw | null>(null);
   const threeRef = useRef<ThreeLayer | null>(null);
   const massingRef = useRef<MassingScene | null>(null);
@@ -338,9 +340,12 @@ export default function SiteMap() {
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       setContextStatus({ state: "loading" });
+      // Until OSM buildings arrive, show the basemap's own buildings rather than an empty city.
+      if (!contextLoadedRef.current) setVisible(map, [FALLBACK_BUILDINGS_LAYER_ID], true);
       fetchContextBuildings(center, CONTEXT_RADIUS_M, ctrl.signal).then(
         (fc: ContextBuildings) => {
           setContextFc(fc);
+          contextLoadedRef.current = true;
           const counts = { recorded: 0, levels: 0, default: 0 };
           for (const f of fc.features) counts[f.properties.heightSource]++;
           setContextStatus({ state: "ready", counts });
@@ -349,6 +354,7 @@ export default function SiteMap() {
         (err: Error) => {
           if (ctrl.signal.aborted) return;
           lastFetchRef.current = null; // retry on next move
+          contextLoadedRef.current = false;
           setContextStatus({ state: "error", message: err.message });
           // Fall back to the basemap's building heights, labelled as unverified.
           setVisible(map, [FALLBACK_BUILDINGS_LAYER_ID], true);
@@ -483,7 +489,11 @@ export default function SiteMap() {
     three.invalidate();
   }, [ready, massing]);
 
-  const designShown = usePlannerStore((s) => s.designId) !== null && !planner.designsPending && !!planner.designs?.designs.length;
+  // A building option is on the map: its layer is on and the selected design has floors.
+  const designShown =
+    layers.design && !planner.designsPending && !!planner.designs?.designs.find((d) => d.id === designId)?.geometry.floors.length;
+  const syncAutoEnvelopeOpacity = usePlannerStore((s) => s.syncAutoEnvelopeOpacity);
+  useEffect(() => syncAutoEnvelopeOpacity(designShown), [designShown, syncAutoEnvelopeOpacity]);
 
   useEffect(() => {
     const scene = massingRef.current;
@@ -496,8 +506,9 @@ export default function SiteMap() {
       opacity: envelopeOpacity,
       selectedFloor,
       highlight: highlightRuleId ? (SPATIAL_HIGHLIGHT[highlightRuleId] ?? null) : null,
-      ghost: layers.design && designShown,
+      ghost: designShown,
     });
+    if (containerRef.current) containerRef.current.dataset.envelopeOpacity = scene.envelopeOpacity.toFixed(2);
     threeRef.current?.invalidate();
   }, [ready, massing, layers, envelopeOpacity, selectedFloor, highlightRuleId, designShown]);
 
@@ -511,7 +522,7 @@ export default function SiteMap() {
     if (!ready || !three || !scene) return;
     if (design && designOrigin && design.geometry.floors.length) {
       three.setOrigin(designOrigin);
-      scene.setDesign(design.geometry, designPlot);
+      scene.setDesign(design.geometry, designPlot, design.id === "wide" ? "ribbon" : "curtain-wall");
     } else {
       scene.setDesign(null);
     }

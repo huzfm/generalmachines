@@ -50,6 +50,13 @@ This is the same rule `sliceFloors` uses.
 - δ starts at 0: the widest plates the setbacks allow. The adjuster then increases δ only as far as the open-space rules need.
 - **Fill step.** If full-width plates use less than 85% of the floor-area allowance, the plates are shrunk just enough to fit more floors. For example, one 7,500 m² storey where a second would cross 10,000 m². The constant is `WIDE_FILL_BELOW_UTILISATION`. Each candidate goes through the checker and is kept only if it passes and adds floor area.
 
+- **Form (D-05, `features/designs/lib/form.ts`).** B is shaped as a modern courtyard block rather than stacked boxes. The capped stack is shaped as a whole:
+  - every storey: corners rounded (8, 6 or 4 m radius, the largest that removes at most 6% of the floor);
+  - storeys above the ground floor: one courtyard, the same on every upper storey and open to the sky over a solid ground-floor podium. Wings are at least 12 m deep (a corridor plus one row of units), the court is at least 10 m across and 150 m², and it takes at most 20% of a floor (the wings deepen until it does). Floors under 1,800 m² get no courtyard, so small plots keep B's bigger floors;
+  - from three storeys: the top storey steps back up to 6 m at the rear (at most 25% of the depth), leaving a roof terrace.
+
+  Every step only removes area from that storey's legal plate, so setbacks, the sky plane and the openings distances can only grow. Floor areas are recomputed from the shaped polygons, and the checker measures them again. Shaping frees floor area, so storeys are added back while the shaped stack stays under the cap. The cost is reported: on the Ekkamai example B uses 83% of its allowance (8,271 m²) instead of 92% as a plain block. The card's notes describe the form actually built, read from the final geometry.
+
 On some plots both strategies end up with the same building, for example a narrow plot where only the low-rise regime works. The comparison then says so rather than inventing a difference.
 
 ## Floor-area methodology
@@ -131,9 +138,11 @@ Every step is logged and shown under "Automatic adjustments". If a design still 
   - a glazing band with 1.5 m mullions (a canvas texture repeated in wall UV metres);
   - outline edges.
 - The top floor's cap is the roof.
+- Facade treatment differs by concept: A has a curtain wall with a thin slab edge; B has deep white balcony bands wrapping each storey over recessed glass, with a darker glazed lobby on the ground floor.
+- Roofs open to the sky below a higher storey (B's courtyard deck and terrace, the tower's setback steps) are drawn as planted decks; slivers under 2 m wide stay plain roof. Trees were tried and removed at the owner's request.
 - All parts are extruded from the floor's own polygon, so no detail reaches past what was checked.
 - Selecting a checklist row highlights floors on the map: **red** for floors that break the rule, **amber** for the floor closest to the limit when it passes.
-- The envelope is ghosted (18% opacity), and it follows the regime of the selected design.
+- The envelope follows the regime of the selected design, and its opacity always comes from the slider. While a concept is shown, it takes a paler colour and starts at 6% (14% otherwise); once the user moves the slider, that value is kept.
 
 ## Live updates
 

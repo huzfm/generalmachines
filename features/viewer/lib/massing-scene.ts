@@ -30,14 +30,12 @@ export interface MassingStyle {
   /** Emphasise one height rule when it is selected in the sidebar. */
   highlight: "sky-plane" | "max-height" | null;
   /**
-   * A building concept is shown inside the envelope: draw the envelope as a
-   * faint glass outline so the building, not the limit, is what reads.
+   * A building concept is shown inside the envelope: the envelope takes a
+   * paler colour and a lighter outline so the building reads first. Its
+   * opacity still comes from the slider.
    */
   ghost: boolean;
 }
-
-/** Envelope face opacity while a building is shown inside it. */
-export const GHOST_ENVELOPE_OPACITY = 0.05;
 
 const SLAB_M = 0.3;
 
@@ -147,9 +145,9 @@ export class MassingScene {
     this.floorsGroup.visible = style.floors || style.selectedFloor !== null;
     this.maxHeightGroup.visible = style.maxHeight || style.highlight === "max-height";
     this.skyPlaneGroup.visible = style.skyPlane || style.highlight === "sky-plane";
-    this.mats.envelope.opacity = style.ghost ? Math.min(style.opacity, GHOST_ENVELOPE_OPACITY) : style.opacity;
+    this.mats.envelope.opacity = style.opacity;
     this.mats.envelope.color.setHex(style.ghost ? MASSING_COLOURS.envelopeGhost : MASSING_COLOURS.envelope);
-    this.mats.envelopeEdge.opacity = style.ghost ? 0.35 : Math.min(1, style.opacity + 0.4);
+    this.mats.envelopeEdge.opacity = Math.min(1, style.opacity + (style.ghost ? 0.25 : 0.4));
     this.mats.skyPlane.opacity = style.highlight === "sky-plane" ? 0.3 : 0.12;
     this.mats.maxHeight.opacity = style.highlight === "max-height" ? 0.35 : 0.15;
     for (const m of this.floorMeshes) {
@@ -159,6 +157,11 @@ export class MassingScene {
       m.visible = style.floors || selected;
     }
     for (const l of this.floorLines) l.visible = style.floors || l.userData.floorIndex === style.selectedFloor;
+  }
+
+  /** The opacity the envelope is actually drawn with (exposed for tests). */
+  get envelopeOpacity(): number {
+    return this.mats.envelope.opacity;
   }
 
   dispose() {

@@ -63,27 +63,42 @@ export function parseBuildings(elements: OverpassWay[]): ContextBuildings {
   return { type: "FeatureCollection", features };
 }
 
-/** Fetch buildings within `radiusM` of `center`. Tries a second Overpass instance when the first is busy. */
+/** Give up on one Overpass instance after this long and try the next (it can accept a request and never answer). */
+export const ENDPOINT_TIMEOUT_MS = 12_000;
+
+/**
+ * Fetch buildings within `radiusM` of `center`. Tries a second Overpass instance when the first is busy,
+ * slow, or answers with no buildings (an overloaded server can return an empty result with only a remark).
+ */
 export async function fetchContextBuildings(center: LngLat, radiusM: number, signal: AbortSignal): Promise<ContextBuildings> {
   const q = `[out:json][timeout:25];way["building"](around:${Math.round(radiusM)},${center[1].toFixed(6)},${center[0].toFixed(6)});out tags geom;`;
   let lastError: unknown = null;
   for (const url of ENDPOINTS) {
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(new DOMException("timeout", "TimeoutError")), ENDPOINT_TIMEOUT_MS);
     try {
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ data: q }),
-        signal,
+        signal: AbortSignal.any([signal, timeout.signal]),
       });
       if (!res.ok || !res.headers.get("content-type")?.includes("json")) {
         lastError = new Error(`${new URL(url).host} responded ${res.status}`);
         continue;
       }
-      const json = (await res.json()) as { elements: OverpassWay[] };
-      return parseBuildings(json.elements);
+      const json = (await res.json()) as { elements?: OverpassWay[]; remark?: string };
+      const fc = parseBuildings(json.elements ?? []);
+      if (!fc.features.length) {
+        lastError = new Error(json.remark ? `${new URL(url).host}: ${json.remark.slice(0, 80)}` : `${new URL(url).host} returned no buildings`);
+        continue;
+      }
+      return fc;
     } catch (err) {
       if (signal.aborted) throw err;
-      lastError = err;
+      lastError = timeout.signal.aborted ? new Error(`${new URL(url).host} did not answer in ${ENDPOINT_TIMEOUT_MS / 1000} s`) : err;
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw lastError instanceof Error ? lastError : new Error("Overpass unavailable");

@@ -60,6 +60,10 @@ interface PlannerState {
   command: MapCommand | null;
   viewMode: ViewMode;
   envelopeOpacity: number;
+  /** The user moved the opacity slider: automatic defaults no longer change it. */
+  envelopeOpacityByUser: boolean;
+  /** Before the user touches the slider: a faint default while a building option is shown, the normal one otherwise. */
+  syncAutoEnvelopeOpacity: (buildingShown: boolean) => void;
   /** Floor-to-floor height used to slice the envelope (m). */
   floorHeightM: number;
   selectedFloor: number | null;
@@ -102,6 +106,10 @@ interface PlannerState {
 
 export { DEFAULT_FLOOR_HEIGHT_M, FLOOR_HEIGHT_RANGE_M } from "@/features/planner/limits";
 
+/** Envelope opacity on its own, and the fainter starting value while a building option is shown inside it. */
+export const ENVELOPE_OPACITY_DEFAULT = 0.14;
+export const ENVELOPE_OPACITY_WITH_BUILDING = 0.06;
+
 let nonce = 0;
 
 const initialLayers = (): LayerVisibility => ({
@@ -135,7 +143,8 @@ const initialInputs = () => ({
   pickingRoadEdge: false,
   drawing: false,
   viewMode: "3d" as ViewMode,
-  envelopeOpacity: 0.14,
+  envelopeOpacity: ENVELOPE_OPACITY_DEFAULT,
+  envelopeOpacityByUser: false,
   floorHeightM: DEFAULT_FLOOR_HEIGHT_M,
   selectedFloor: null as number | null,
   highlightRuleId: null as string | null,
@@ -169,7 +178,13 @@ export const usePlannerStore = create<PlannerState>()((set) => ({
   setDrawing: (drawing) => set({ drawing }),
   send: (cmd) => set({ command: { ...cmd, nonce: ++nonce } as MapCommand }),
   setViewMode: (viewMode) => set({ viewMode }),
-  setEnvelopeOpacity: (envelopeOpacity) => set({ envelopeOpacity: Math.min(1, Math.max(0.05, envelopeOpacity)) }),
+  setEnvelopeOpacity: (envelopeOpacity) => set({ envelopeOpacity: Math.min(1, Math.max(0.05, envelopeOpacity)), envelopeOpacityByUser: true }),
+  syncAutoEnvelopeOpacity: (buildingShown) =>
+    set((s) => {
+      if (s.envelopeOpacityByUser) return s;
+      const v = buildingShown ? ENVELOPE_OPACITY_WITH_BUILDING : ENVELOPE_OPACITY_DEFAULT;
+      return s.envelopeOpacity === v ? s : { envelopeOpacity: v };
+    }),
   setFloorHeightM: (floorHeightM) => set({ floorHeightM, selectedFloor: null }),
   setSelectedFloor: (selectedFloor) => set({ selectedFloor }),
   setHighlightRuleId: (highlightRuleId) => set({ highlightRuleId, highlightFloors: [] }),

@@ -254,6 +254,27 @@ test("the view turns through 360°: rotate buttons and orbit", async ({ page }) 
   await expect(page.getByRole("button", { name: /Orbit/ })).toHaveAttribute("aria-pressed", "false");
 });
 
+test("the envelope opacity slider changes the drawn envelope, with or without a building option shown", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Load example site" }).click();
+  await expect(conceptCard(page, /A · Compact tower/)).toBeVisible({ timeout: 30_000 });
+  // The opacity the 3D envelope material is actually drawn with.
+  const drawn = () => page.locator("[data-envelope-opacity]").getAttribute("data-envelope-opacity").then(Number);
+  // A building option is shown: the envelope starts faint so the building stays clear.
+  await expect.poll(drawn).toBeCloseTo(0.06, 2);
+  await results(page).getByRole("tab", { name: "Space" }).click();
+  const slider = results(page).locator("#envelope-opacity");
+  for (const v of [0.6, 0.3, 1]) {
+    await slider.fill(String(v));
+    await expect.poll(drawn).toBeCloseTo(v, 2);
+  }
+  // The user's choice is kept when switching building options.
+  await page.getByRole("group", { name: "Building concept shown" }).getByRole("button", { name: "Concept B" }).click();
+  await expect.poll(drawn).toBeCloseTo(1, 2);
+  await slider.fill("0.2");
+  await expect.poll(drawn).toBeCloseTo(0.2, 2);
+});
+
 test("narrow screen fallback stacks the map above the panels", async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1000 });
   await open(page);

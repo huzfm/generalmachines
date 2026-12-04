@@ -22,8 +22,8 @@ To use Playwright's own Chromium instead, run `pnpm exec playwright install chro
 |---|---|
 | TypeScript | 0 errors |
 | ESLint | 0 problems |
-| Vitest | **138 passed** in 15 files |
-| Playwright | **11 passed** |
+| Vitest | **147 passed** in 16 files |
+| Playwright | **12 passed** |
 | `pnpm build` | succeeds; `/` prerendered as static |
 | `pnpm audit --prod` | no known vulnerabilities |
 
@@ -64,7 +64,7 @@ The expected values come from the legal text worked by hand, or from an independ
 - **Designs** (`generate.test.ts`): six plot shapes × three road widths, determinism, floor-height regeneration, split envelope, tiny plot, narrow road, outside zone, hotel. Every design is checked for floor areas summing to GFA, floors inside the envelope, metrics matching geometry and bounded adjustment.
 - **Pipeline** (`pipeline.test.ts`, `derive.test.ts`): the shipped zoning and station data place both plots in ย.9. The example (Ekkamai, 4,504 m², 20 m road) allows a high-rise; its compact concept is over 80 m and its wide concept under 23 m, with no failing check. The small Soi Ari plot (8 m soi) is kept as a fixture for the low-rise case.
 
-### End-to-end (`e2e/workflow.spec.ts`, 11 tests, production build)
+### End-to-end (`e2e/workflow.spec.ts`, 12 tests, production build)
 
 | Test | What it does | Result |
 |---|---|---|
@@ -74,6 +74,7 @@ The expected values come from the legal text worked by hand, or from an independ
 | Layout 1280×720, 1366×768, 1440×900, 1920×1080 | Columns do not overlap; the map is at least 40 % of the width; the page does not scroll (each column scrolls); the toolbar stays inside the map. | Pass (4) |
 | Collapsible panels | Hide both side panels: they shrink to rails, and the map and its canvas widen by more than 500 px. Reopen both: the inputs and results come back. | Pass |
 | 360° view | Eight 45° turns return to the starting bearing (read from the compass); Orbit turns the view; clicking the map stops it. | Pass |
+| Envelope opacity | With a building option shown, the envelope starts at 0.06; slider values 0.6, 0.3, 1 and 0.2 are each read back from the 3D material, and the choice survives switching concepts. | Pass |
 | Narrow screen (820 px) | The map stacks above the panels. | Pass |
 | Keyboard | The help dialog opens with Enter and closes with Escape. | Pass |
 
@@ -97,6 +98,8 @@ this app. The app handles their failure: fallback buildings with a label, a tile
 | 11 | The metrics panel showed the previous envelope's height for about 120 ms after a change. | Low | Fixed: figures blank while the massing recalculates. |
 | 12 | The checklist relied on colour plus icon only. | Low (accessibility) | Text status (Pass / Fail / Unknown / N/A) added. |
 | 13 | `@turf/turf` was a production dependency but unused by the app. | Low | Moved to devDependencies (used only by a reference test). |
+| 17 | The envelope opacity slider did nothing while a building option was shown: the faint mode capped opacity at 0.05 (the slider's minimum), and it was on whenever designs existed because it tested a design id that is never empty. | Medium (control without effect) | Fixed: the slider always sets the drawn opacity; the faint mode only sets a low starting value and a paler colour; "shown" now means the selected design has floors and its layer is on. E2E reads the material's opacity. |
+| 16 | When Overpass accepted the request but never answered, the legend stayed at "Loading…" and no surrounding buildings were drawn at all. An empty Overpass result also hid the fallback buildings. | Medium (missing context) | Fixed: basemap buildings show until OSM buildings arrive; each Overpass server gets 12 s; an empty result counts as a failure and the next server is tried. Unit tests with a mocked `fetch`. |
 | 15 | Even without the stacked caps, a solid indigo envelope around a tall concept hid the building. | Medium (visual) | Fixed: while a concept is shown, the envelope is drawn as a faint outline (faces at 5 % opacity, pale colour); the opacity slider applies in full when the concept layer is off. |
 | 14 | The 3D allowed space drew a translucent cap on each of its ~100 one-metre sky-plane slices; on a tall envelope they stacked into an opaque haze that hid the building. | Medium (visual) | Fixed: only the walls and the top cap are drawn. |
 

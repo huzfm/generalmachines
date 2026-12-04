@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { DesignGeometry } from "@/features/designs/types";
-import { differencePolygons } from "@/lib/geo/polygons";
+import { differencePolygons, openPolygons } from "@/lib/geo/polygons";
 import type { Polygon2, Ring2 } from "@/types/geo";
 import { extrudePolygons, outlineGeometry } from "./extrude";
 
@@ -8,8 +8,10 @@ export const DESIGN_COLOURS = {
   slab: 0xe7e2da,
   glass: 0x5f93b8,
   lobby: 0x3f6f8f,
-  roof: 0x6b7280,
+  roof: 0xb8bcc2,
   ground: 0x8fbf7f,
+  deck: 0x7fb069,
+  ribbon: 0xf7f5f0,
   fail: 0xef4444,
   closest: 0xf59e0b,
 } as const;
@@ -21,6 +23,22 @@ const SLAB_MAX_M = 0.6;
 const MULLION_SPACING_M = 1.5;
 /** Open ground is drawn as a thin landscaped layer, well below any floor. */
 const GROUND_THICKNESS_M = 0.12;
+/** Planted roof decks (courtyards, terraces) are drawn this thick on the roof below. */
+const DECK_THICKNESS_M = 0.1;
+
+/**
+ * Facade treatments:
+ * - curtain-wall: tall glazing with a thin slab edge (the tower, A);
+ * - ribbon: deep white balcony bands wrapping each storey over recessed glass, the usual Bangkok
+ *   low-rise condominium language (the courtyard block, B).
+ * Both use only each floor's own polygon and height.
+ */
+export type FacadeStyle = "curtain-wall" | "ribbon";
+const FACADE = {
+  "curtain-wall": { share: SLAB_SHARE, maxM: SLAB_MAX_M },
+  ribbon: { share: 0.34, maxM: 1.1 },
+} as const;
+
 
 /**
  * Glazing texture: vertical mullions with a soft vertical sheen, so facades read
@@ -86,13 +104,15 @@ export class DesignScene {
     ground: new THREE.MeshLambertMaterial({ color: DESIGN_COLOURS.ground, side: THREE.DoubleSide }),
     fail: new THREE.MeshLambertMaterial({ color: DESIGN_COLOURS.fail, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
     closest: new THREE.MeshLambertMaterial({ color: DESIGN_COLOURS.closest, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
+    deck: new THREE.MeshLambertMaterial({ color: DESIGN_COLOURS.deck, side: THREE.DoubleSide }),
+    ribbon: new THREE.MeshLambertMaterial({ color: DESIGN_COLOURS.ribbon, side: THREE.DoubleSide }),
     edge: new THREE.LineBasicMaterial({ color: 0x1f2937, transparent: true, opacity: 0.45 }),
     parapet: new THREE.LineBasicMaterial({ color: 0xf8fafc }),
   };
 
-  setDesign(geometry: DesignGeometry | null, plot: Ring2 | null = null) {
+  setDesign(geometry: DesignGeometry | null, plot: Ring2 | null = null, facade: FacadeStyle = "curtain-wall") {
     const t0 = performance.now();
-    this.build(geometry, plot);
+    this.build(geometry, plot, facade);
     performance.measure("viewer:setDesign", { start: t0, end: performance.now() });
   }
 
@@ -101,7 +121,7 @@ export class DesignScene {
     this.root.add(obj);
   }
 
-  private build(geometry: DesignGeometry | null, plot: Ring2 | null) {
+  private build(geometry: DesignGeometry | null, plot: Ring2 | null, facade: FacadeStyle) {
     for (const child of [...this.root.children]) {
       this.root.remove(child);
       (child as THREE.Mesh).geometry?.dispose();
@@ -117,14 +137,24 @@ export class DesignScene {
       if (g) this.add(new THREE.Mesh(g, this.mats.ground));
     }
 
+    // Planted decks wherever a roof is open to the sky below a higher storey (courtyards, terraces, setbacks).
+    // Slivers under 2 m wide (the sky-plane steps of a tower) are left as plain roof.
+    geometry.floors.slice(0, -1).forEach((f, i) => {
+      const exposed = openPolygons(differencePolygons(f.footprints, geometry.floors[i + 1].footprints), 1);
+      const g = extrudePolygons(exposed, f.toM, f.toM + DECK_THICKNESS_M);
+      if (!g) return;
+      this.add(new THREE.Mesh(g, this.mats.deck));
+    });
+    const band = FACADE[facade];
+
     const last = geometry.floors.length - 1;
     geometry.floors.forEach((f, i) => {
       const h = f.toM - f.fromM;
-      const slabTop = f.fromM + Math.min(SLAB_MAX_M, h * SLAB_SHARE);
+      const slabTop = f.fromM + Math.min(band.maxM, h * band.share);
       const meshes: THREE.Mesh[] = [];
       const slab = extrudePolygons(f.footprints, f.fromM, slabTop);
       const glass = extrudePolygons(f.footprints, slabTop, f.toM);
-      if (slab) meshes.push(new THREE.Mesh(slab, this.mats.slab));
+      if (slab) meshes.push(new THREE.Mesh(slab, facade === "ribbon" && i > 0 ? this.mats.ribbon : this.mats.slab));
       // ExtrudeGeometry groups: 0 = caps, 1 = walls. The top floor's cap is the roof.
       if (glass) meshes.push(new THREE.Mesh(glass, [i === last ? this.mats.roof : this.mats.slab, i === 0 ? this.mats.lobby : this.mats.glass]));
       for (const m of meshes) {

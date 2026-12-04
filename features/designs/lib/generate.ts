@@ -5,6 +5,7 @@ import { fmtM, fmtM2 } from "@/features/regulations/engine/evaluate-site";
 import type { Scenario, ScenarioId } from "@/features/regulations/engine/types";
 import { insetPolygons, openPolygons, perimeter, totalArea } from "@/lib/geo/polygons";
 import type { Polygon2, Ring2, Vec2 } from "@/types/geo";
+import { shapeLowRiseStack, type FormFrame } from "./form";
 import type { Adjustment, ComplianceReport, Design, DesignFloor, DesignGeometry, DesignId, DesignParams } from "../types";
 
 /**
@@ -41,7 +42,11 @@ export interface DesignContext extends ComplianceContext {
 interface Regime {
   scenario: Scenario;
   envelope: Envelope3D;
+  frame: FormFrame;
 }
+
+/** Shapes a whole stack of floors (ground first). Must only remove area from each floor. */
+type StackShaper = (floors: DesignFloor[]) => DesignFloor[];
 
 function pointInRing(p: Vec2, ring: Ring2): boolean {
   let inside = false;
@@ -68,6 +73,7 @@ class PlateSource {
   constructor(
     readonly regime: Regime,
     readonly floorHeightM: number,
+    readonly shape: StackShaper | null = null,
   ) {}
 
   plates(insetM: number): DesignFloor[] {
@@ -133,9 +139,31 @@ interface Built {
   report: ComplianceReport;
 }
 
+const underCap = (floors: DesignFloor[], cap: { m2: number; exclusive: boolean }) => {
+  const sum = floors.reduce((s, f) => s + f.areaM2, 0);
+  return cap.exclusive ? sum < cap.m2 - 1e-6 : sum <= cap.m2 + 1e-6;
+};
+
+/**
+ * Floors for the given parameters. With a form (B), the capped stack is shaped as a whole; shaping frees
+ * floor area, so storeys are added back while the shaped stack stays under the cap and inside the envelope.
+ */
+function stackFor(src: PlateSource, params: DesignParams, cap: { m2: number; exclusive: boolean }): DesignFloor[] {
+  const plates = src.plates(params.insetM);
+  let floors = applyCap(plates, cap, params.maxFloors);
+  if (!src.shape) return floors;
+  floors = src.shape(floors);
+  for (let n = floors.length + 1; n <= plates.length && (params.maxFloors === null || n <= params.maxFloors); n++) {
+    const cand = src.shape(plates.slice(0, n));
+    if (cand.length < n || !underCap(cand, cap)) break;
+    floors = cand;
+  }
+  return floors;
+}
+
 function build(src: PlateSource, params: DesignParams, ctx: DesignContext): Built {
   const cap = regimeCap(src.regime.scenario, ctx);
-  const floors = applyCap(src.plates(params.insetM), cap, params.maxFloors);
+  const floors = stackFor(src, params, cap);
   const geometry: DesignGeometry = { floors, floorHeightM: ctx.floorHeightM };
   return { geometry, report: checkDesign(ctx, geometry) };
 }
@@ -252,7 +280,8 @@ export interface DesignSet {
 function regimeOf(ctx: DesignContext, id: ScenarioId): Regime | null {
   const scenario = ctx.evaluation.scenarios.find((s) => s.id === id);
   if (!scenario) return null;
-  return { scenario, envelope: new MassingModel(ctx.plot, scenario).envelope() };
+  const model = new MassingModel(ctx.plot, scenario);
+  return { scenario, envelope: model.envelope(), frame: model.frame };
 }
 
 function envelopeEmptyReason(r: Regime): string {
@@ -348,10 +377,10 @@ export function generateDesigns(ctx: DesignContext): DesignSet {
   // ── B: low-rise, wide ──
   const B = { id: "wide" as const, name: "B · Low-rise, wide" };
   const bDescription =
-    "The widest plates the setbacks and open-space rules allow, kept under 23 m: lower height, bigger floors, less open ground.";
+    "A wide, low courtyard building under 23 m: big floors with rounded corners, a garden courtyard above the ground floor and planted terraces stepping back at the rear.";
   const bNotes = ["Kept under 23 m and under 10,000 m², so the MR 33 high-rise rules (6 m clearance, access, fire road) do not apply."];
   let bDesign: Design;
-  const lowSrc = low ? new PlateSource(low, ctx.floorHeightM) : null;
+  const lowSrc = low ? new PlateSource(low, ctx.floorHeightM, (floors) => shapeLowRiseStack(floors, low.frame, MIN_PLATE_WIDTH_M, MIN_PIECE_M2)) : null;
   if (!low || !lowSrc || !lowSrc.plates(0).length) {
     bDesign = finalise(B.id, B.name, bDescription, bNotes, null, { regime: "low-rise", insetM: 0, maxFloors: null }, ctx, [
       low ? (low.envelope.empty ? envelopeEmptyReason(low) : `Setbacks leave no part of the envelope at least ${fmtM(MIN_PLATE_WIDTH_M)} wide (minimum usable floor plate).`) : "No low-rise regime.",
@@ -387,5 +416,17 @@ export function generateDesigns(ctx: DesignContext): DesignSet {
       } else break;
     }
   }
+  if (bDesign.metrics) bDesign = { ...bDesign, notes: [...bDesign.notes, formNote(bDesign)] };
   return { designs: [aDesign, bDesign], blocked: [] };
+}
+
+/** Describe the form actually built (read from the final geometry, not from intentions). */
+function formNote(d: Design): string {
+  const floors = d.geometry.floors;
+  const parts: string[] = [];
+  const courtFloors = floors.filter((f) => f.footprints.some((p) => p.holes.length > 0)).length;
+  if (courtFloors) parts.push(`a courtyard open to the sky on ${courtFloors} upper storey${courtFloors > 1 ? "s" : ""}, over the ground-floor podium`);
+  if (floors.length >= 3) parts.push("a top storey set back at the rear behind a roof terrace");
+  const shape = parts.length ? parts.join(" and ") : "one compact mass";
+  return `Form: rounded corners, ${shape}. Shaping only removes floor area from each storey's legal plate, so every setback and the sky plane still hold; the floor areas are those of the shaped floors.`;
 }

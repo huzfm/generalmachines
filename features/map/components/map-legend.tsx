@@ -42,7 +42,9 @@ export function MapLegend({ context }: { context: ContextStatus }) {
         <Swatch colour={hex(DESIGN_COLOURS.glass)} label="Glazing (ground-floor lobby darker)" />
         <Swatch colour={hex(DESIGN_COLOURS.slab)} label="Floor slab edge" />
         <Swatch colour={hex(DESIGN_COLOURS.roof)} label="Roof" />
+        <Swatch colour={hex(DESIGN_COLOURS.ribbon)} label="Balcony bands (concept B)" />
         <Swatch colour={hex(DESIGN_COLOURS.ground)} label="Open ground on the plot" />
+        <Swatch colour={hex(DESIGN_COLOURS.deck)} label="Planted roof deck (courtyard, terrace)" />
         <Swatch colour={hex(DESIGN_COLOURS.fail)} label="Floors failing the selected check" />
         <Swatch colour={hex(DESIGN_COLOURS.closest)} label="Floor closest to the selected limit" />
       </div>
@@ -63,7 +65,7 @@ export function MapLegend({ context }: { context: ContextStatus }) {
             <Swatch colour="#64748b" label="Existing building on the plot (outline only)" />
           </>
         ) : context.state === "loading" ? (
-          <p className="text-muted-foreground">Loading buildings…</p>
+          <p className="text-muted-foreground">Loading OSM buildings… Showing basemap heights meanwhile, which do not say whether they are measured or estimated.</p>
         ) : context.state === "error" ? (
           <p className="text-muted-foreground">
             OSM building data unavailable ({context.message}). Showing basemap heights, which do not say whether they are measured or estimated.

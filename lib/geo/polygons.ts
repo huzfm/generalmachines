@@ -40,6 +40,12 @@ export function unionPolygons(polys: Polygon2[]): Polygon2[] {
 }
 
 /** Area of `a` lying outside `b` (0 when a ⊆ b). */
+/** The parts of `a` inside `b`. */
+export function intersectPolygons(a: Polygon2[], b: Polygon2[]): Polygon2[] {
+  if (!a.length || !b.length) return [];
+  return fromPaths(intersectD(toPaths(a), toPaths(b), FillRule.NonZero, PRECISION));
+}
+
 /** The parts of `a` not covered by `b` (e.g. open ground = plot − building footprint). */
 export function differencePolygons(a: Polygon2[], b: Polygon2[]): Polygon2[] {
   if (!a.length || !b.length) return a;

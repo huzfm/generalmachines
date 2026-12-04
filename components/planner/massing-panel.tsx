@@ -59,7 +59,9 @@ export function MassingPanel() {
             onChange={(e) => setOpacity(Number(e.target.value))}
             className="h-8 w-full accent-indigo-600"
           />
-          {designShown && <p className="text-[10px] leading-snug text-muted-foreground">Drawn faintly while a building option is on the map. Turn off “Selected building concept” in the map layers to see it solid.</p>}
+          <p className="text-[10px] leading-snug text-muted-foreground">
+            {designShown ? "Lower values keep the building option clear." : "Higher values make the allowed space more solid."}
+          </p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="floor-height" className="text-xs">

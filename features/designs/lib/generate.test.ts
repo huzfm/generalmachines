@@ -8,7 +8,7 @@ import { area } from "@/lib/geo/ring";
 import type { Ring2 } from "@/types/geo";
 import type { Design } from "../types";
 import { rect, siteContext } from "./fixtures";
-import { MAX_ADJUST_ITERATIONS, MIN_PIECE_M2, generateDesigns, type DesignContext } from "./generate";
+import { MAX_ADJUST_ITERATIONS, MIN_PIECE_M2, WIDE_FILL_BELOW_UTILISATION, generateDesigns, type DesignContext } from "./generate";
 
 const zoneMatch: ZoneMatch = { status: "inside", parts: [{ zone: "ย.9", areaM2: 1, share: 1 }], unmappedM2: 0 };
 const example = (roadWidthM: number, floorHeightM = 3.2) =>
@@ -136,7 +136,8 @@ describe("generateDesigns on edge-case plots", () => {
     expectSound(b, ctx);
     expect(b.metrics!.floorCount).toBeGreaterThanOrEqual(2);
     expect(b.metrics!.gfaM2).toBeLessThan(10_000);
-    expect(b.metrics!.utilisationPercent).toBeGreaterThan(90);
+    // The courtyard costs some floor area; the fill step still keeps B above its threshold.
+    expect(b.metrics!.utilisationPercent).toBeGreaterThan(WIDE_FILL_BELOW_UTILISATION * 100);
     expect(b.notes.join(" ")).toMatch(/Plates shrunk/);
     expect(b.metrics!.openSpaceM2).toBeGreaterThanOrEqual(0.3 * area(ctx.plot) - 0.05);
   });
