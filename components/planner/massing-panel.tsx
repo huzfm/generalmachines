@@ -18,6 +18,7 @@ export function MassingPanel() {
   const selectedFloor = usePlannerStore((s) => s.selectedFloor);
   const setSelectedFloor = usePlannerStore((s) => s.setSelectedFloor);
   const scenarioId = usePlannerStore((s) => s.scenarioId);
+  const designShown = usePlannerStore((s) => s.layers.design);
 
   if (!evaluation || evaluation.blocking.length) {
     return <p className="text-xs text-muted-foreground">The 3D envelope appears once a valid plot in zone ย.9 has a road width.</p>;
@@ -58,6 +59,7 @@ export function MassingPanel() {
             onChange={(e) => setOpacity(Number(e.target.value))}
             className="h-8 w-full accent-indigo-600"
           />
+          {designShown && <p className="text-[10px] leading-snug text-muted-foreground">Drawn faintly while a building option is on the map. Turn off “Selected building concept” in the map layers to see it solid.</p>}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="floor-height" className="text-xs">

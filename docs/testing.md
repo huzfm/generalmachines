@@ -22,8 +22,8 @@ To use Playwright's own Chromium instead, run `pnpm exec playwright install chro
 |---|---|
 | TypeScript | 0 errors |
 | ESLint | 0 problems |
-| Vitest | **136 passed** in 15 files |
-| Playwright | **10 passed** |
+| Vitest | **138 passed** in 15 files |
+| Playwright | **11 passed** |
 | `pnpm build` | succeeds; `/` prerendered as static |
 | `pnpm audit --prod` | no known vulnerabilities |
 
@@ -62,9 +62,9 @@ The expected values come from the legal text worked by hand, or from an independ
 - **Geometry** (`setbacks`, `compute-envelope`, `massing`, `extrude`, `alignment`, `local-projection`, `validate`): rectangular, triangular, L-shaped, concave, narrow, U-shaped (disconnected regions), tiny plots where setbacks remove everything, self-intersecting outlines, 3D alignment with MapLibre.
 - **Compliance** (`check-design.test.ts`): whole-plot coverage, FAR, sky plane, high-rise access, falsified floor area, self-intersecting plate, floor outside the plot, ข้อ 55 at 15 m, plot outside ย.9.
 - **Designs** (`generate.test.ts`): six plot shapes × three road widths, determinism, floor-height regeneration, split envelope, tiny plot, narrow road, outside zone, hotel. Every design is checked for floor areas summing to GFA, floors inside the envelope, metrics matching geometry and bounded adjustment.
-- **Pipeline** (`pipeline.test.ts`, `derive.test.ts`): the shipped zoning and station data place the example plot in ย.9.
+- **Pipeline** (`pipeline.test.ts`, `derive.test.ts`): the shipped zoning and station data place both plots in ย.9. The example (Ekkamai, 4,504 m², 20 m road) allows a high-rise; its compact concept is over 80 m and its wide concept under 23 m, with no failing check. The small Soi Ari plot (8 m soi) is kept as a fixture for the low-rise case.
 
-### End-to-end (`e2e/workflow.spec.ts`, 10 tests, production build)
+### End-to-end (`e2e/workflow.spec.ts`, 11 tests, production build)
 
 | Test | What it does | Result |
 |---|---|---|
@@ -73,6 +73,7 @@ The expected values come from the legal text worked by hand, or from an independ
 | Rapid switching | 15 rapid 2D/3D and concept toggles, six rapid road-width edits (final value wins), four clear/load cycles. No errors. | Pass |
 | Layout 1280×720, 1366×768, 1440×900, 1920×1080 | Columns do not overlap; the map is at least 40 % of the width; the page does not scroll (each column scrolls); the toolbar stays inside the map. | Pass (4) |
 | Collapsible panels | Hide both side panels: they shrink to rails, and the map and its canvas widen by more than 500 px. Reopen both: the inputs and results come back. | Pass |
+| 360° view | Eight 45° turns return to the starting bearing (read from the compass); Orbit turns the view; clicking the map stops it. | Pass |
 | Narrow screen (820 px) | The map stacks above the panels. | Pass |
 | Keyboard | The help dialog opens with Enter and closes with Escape. | Pass |
 
@@ -96,6 +97,8 @@ this app. The app handles their failure: fallback buildings with a label, a tile
 | 11 | The metrics panel showed the previous envelope's height for about 120 ms after a change. | Low | Fixed: figures blank while the massing recalculates. |
 | 12 | The checklist relied on colour plus icon only. | Low (accessibility) | Text status (Pass / Fail / Unknown / N/A) added. |
 | 13 | `@turf/turf` was a production dependency but unused by the app. | Low | Moved to devDependencies (used only by a reference test). |
+| 15 | Even without the stacked caps, a solid indigo envelope around a tall concept hid the building. | Medium (visual) | Fixed: while a concept is shown, the envelope is drawn as a faint outline (faces at 5 % opacity, pale colour); the opacity slider applies in full when the concept layer is off. |
+| 14 | The 3D allowed space drew a translucent cap on each of its ~100 one-metre sky-plane slices; on a tall envelope they stacked into an opaque haze that hid the building. | Medium (visual) | Fixed: only the walls and the top cap are drawn. |
 
 ## Performance (measured)
 

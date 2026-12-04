@@ -1,7 +1,7 @@
 import { MercatorCoordinate } from "maplibre-gl";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { EXAMPLE_SITE } from "@/features/plot/lib/example-site";
+import { SOI_ARI_SITE } from "@/features/plot/lib/example-site";
 import { localToMercatorMatrix } from "./three-layer";
 import { measurePlot } from "@/features/plot/lib/measure";
 
@@ -16,7 +16,7 @@ function modelMatrix(origin: [number, number]) {
 }
 
 describe("local frame ↔ map alignment", () => {
-  const m = measurePlot(EXAMPLE_SITE.plot);
+  const m = measurePlot(SOI_ARI_SITE.plot);
   const { m: matrix, s } = modelMatrix(m.projection.origin);
 
   it("every plot vertex lands on its geographic position (within 1 mm)", () => {

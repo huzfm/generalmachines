@@ -20,8 +20,10 @@ shown below. Assumptions and conflicts are in [assumptions.md](./assumptions.md)
   Ratchathewi, where most of the 30 ย.9 areas lie along the inner-city mass-transit lines.
 - The plan text and a boundary dataset are both available, and the dataset's zone counts match the gazette exactly.
 
-Example site: an illustrative plot on Soi Ari 4 (Phaya Thai), which lies wholly inside ย.9. Ari BTS station itself
-sits in ย.10, and Phaya Thai station in พ.5.
+Example site: an illustrative 4,504 m² plot on Soi Sukhumvit 63 (Ekkamai, Watthana), which lies wholly inside ย.9 among
+tall residential buildings. With an assumed 20 m right-of-way it allows a high-rise, so the two concepts differ in kind
+(a 36-storey tower and a 3-storey wide block). A smaller plot on Soi Ari 4 (Phaya Thai, 8 m soi) is kept as a test
+fixture for the low-rise-only case.
 
 ## 2. Sources
 

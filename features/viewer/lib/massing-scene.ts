@@ -6,6 +6,7 @@ import { extrudePolygons, outlineGeometry, polygonToShape, quadGeometry } from "
 export const MASSING_COLOURS = {
   envelope: 0x4f46e5,
   envelopeEdge: 0x312e81,
+  envelopeGhost: 0xa5b4fc,
   floor: 0x0d9488,
   floorSelected: 0xf59e0b,
   maxHeight: 0xdc2626,
@@ -28,7 +29,15 @@ export interface MassingStyle {
   selectedFloor: number | null;
   /** Emphasise one height rule when it is selected in the sidebar. */
   highlight: "sky-plane" | "max-height" | null;
+  /**
+   * A building concept is shown inside the envelope: draw the envelope as a
+   * faint glass outline so the building, not the limit, is what reads.
+   */
+  ghost: boolean;
 }
+
+/** Envelope face opacity while a building is shown inside it. */
+export const GHOST_ENVELOPE_OPACITY = 0.05;
 
 const SLAB_M = 0.3;
 
@@ -48,6 +57,8 @@ export class MassingScene {
   private floorLines: THREE.LineSegments[] = [];
 
   private mats = {
+    /** Inner caps between stacked envelope sections are not drawn: dozens of translucent caps pile up into an opaque haze. */
+    hidden: new THREE.MeshBasicMaterial({ visible: false }),
     envelope: new THREE.MeshLambertMaterial({ color: MASSING_COLOURS.envelope, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }),
     envelopeEdge: new THREE.LineBasicMaterial({ color: MASSING_COLOURS.envelopeEdge, transparent: true, opacity: 0.9 }),
     floor: new THREE.MeshLambertMaterial({ color: MASSING_COLOURS.floor, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
@@ -84,9 +95,10 @@ export class MassingScene {
     envelope.sections.forEach((s, i) => {
       const geom = extrudePolygons(s.footprints, s.fromM, s.toM);
       if (!geom) return;
-      this.add(this.envelopeGroup, new THREE.Mesh(geom, this.mats.envelope));
       // Outline setback steps and the top. The 1 m sky-plane steps would only add stripes.
       const isTop = i === envelope.sections.length - 1;
+      // ExtrudeGeometry groups: 0 = caps, 1 = walls. Only the walls and the top cap are drawn.
+      this.add(this.envelopeGroup, new THREE.Mesh(geom, [isTop ? this.mats.envelope : this.mats.hidden, this.mats.envelope]));
       if (!s.skyPlaneBinding || isTop) {
         this.add(this.envelopeGroup, new THREE.LineSegments(new THREE.EdgesGeometry(geom, 20), this.mats.envelopeEdge));
       }
@@ -135,8 +147,9 @@ export class MassingScene {
     this.floorsGroup.visible = style.floors || style.selectedFloor !== null;
     this.maxHeightGroup.visible = style.maxHeight || style.highlight === "max-height";
     this.skyPlaneGroup.visible = style.skyPlane || style.highlight === "sky-plane";
-    this.mats.envelope.opacity = style.opacity;
-    this.mats.envelopeEdge.opacity = Math.min(1, style.opacity + 0.4);
+    this.mats.envelope.opacity = style.ghost ? Math.min(style.opacity, GHOST_ENVELOPE_OPACITY) : style.opacity;
+    this.mats.envelope.color.setHex(style.ghost ? MASSING_COLOURS.envelopeGhost : MASSING_COLOURS.envelope);
+    this.mats.envelopeEdge.opacity = style.ghost ? 0.35 : Math.min(1, style.opacity + 0.4);
     this.mats.skyPlane.opacity = style.highlight === "sky-plane" ? 0.3 : 0.12;
     this.mats.maxHeight.opacity = style.highlight === "max-height" ? 0.35 : 0.15;
     for (const m of this.floorMeshes) {

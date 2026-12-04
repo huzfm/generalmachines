@@ -171,7 +171,7 @@ Geometry is rebuilt only when the selected design's object changes; old buffers 
 ## Tests
 
 - `features/compliance/check-design.test.ts`: hand-built valid and **intentionally invalid** buildings checked without the generator: whole-plot coverage, FAR, sky plane on a narrow road, high-rise access on an 8 m road, a falsified floor area, a self-intersecting plate, a floor outside the plot, ข้อ 55 at 15 m, and a plot outside the zone.
-- `features/designs/lib/generate.test.ts`: both strategies on the real example plot (8 m and 12 m roads), determinism, and regeneration on a floor-height change. It also covers:
+- `features/designs/lib/generate.test.ts`: both strategies on the Soi Ari fixture plot (8 m and 12 m roads), determinism, and regeneration on a floor-height change. It also covers:
   - rectangle, triangle, L-shape, narrow, large and concave plots at 6, 12 and 20 m roads;
   - a split envelope and a tiny plot;
   - insufficient road width, an unsupported zone and a partially supported type.

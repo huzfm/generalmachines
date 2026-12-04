@@ -13,14 +13,53 @@ export const ATTRIBUTION = [
 ];
 
 /** Opening view: the ย.9 area around Ari / Sanam Pao. */
-export const BANGKOK_DEFAULT_VIEW = { center: [100.5405, 13.7808] as [number, number], zoom: 15.5 };
+/** Opens over the example site (Ekkamai), so loading it is a short move. */
+export const BANGKOK_DEFAULT_VIEW = { center: [100.5876, 13.7354] as [number, number], zoom: 15.5 };
 
 export const FALLBACK_BUILDINGS_LAYER_ID = "fallback-buildings-3d";
 
-export const HEIGHT_SOURCE_COLOURS = {
-  recorded: "#475569",
-  levels: "#94a3b8",
-  default: "#e2e8f0",
+/**
+ * Surrounding buildings: low buildings in warm plaster tones, towers cooling
+ * towards blue-grey glass, as Bangkok's streets read. Buildings with a known
+ * height (recorded, or estimated from floors) keep a slightly different ramp
+ * from each other, and buildings with no height data are pale and flat, so the
+ * legend can still say where each height came from.
+ */
+export const HEIGHT_SOURCE_RAMPS = {
+  recorded: { low: "#e3dcd1", high: "#93a5b6" },
+  levels: { low: "#ece6dc", high: "#adbac6" },
+  default: { low: "#efebe5", high: "#efebe5" },
+} as const;
+/** Height (m) at which the ramp reaches its "high" colour. */
+const RAMP_TOP_M = 120;
+
+/** CSS swatch for a ramp, for the legend. */
+export const rampSwatch = (r: { low: string; high: string }) => `linear-gradient(135deg, ${r.low}, ${r.high})`;
+
+const ramp = (r: { low: string; high: string }, height: ExpressionSpecification): ExpressionSpecification => [
+  "interpolate",
+  ["linear"],
+  height,
+  0,
+  r.low,
+  RAMP_TOP_M,
+  r.high,
+];
+
+export const contextBuildingColour: ExpressionSpecification = [
+  "match",
+  ["get", "heightSource"],
+  "recorded",
+  ramp(HEIGHT_SOURCE_RAMPS.recorded, ["get", "heightM"]),
+  "levels",
+  ramp(HEIGHT_SOURCE_RAMPS.levels, ["get", "heightM"]),
+  HEIGHT_SOURCE_RAMPS.default.low,
+];
+
+/** Shared look for every extruded building on the map. */
+export const BUILDING_EXTRUSION_PAINT = {
+  "fill-extrusion-opacity": 1,
+  "fill-extrusion-vertical-gradient": true,
 } as const;
 
 export const EXCLUSION_COLOURS: Record<string, string> = {
@@ -76,12 +115,80 @@ export function addFallbackBuildings(map: MapLibreMap, before?: string) {
       minzoom: 14,
       layout: { visibility: "none" },
       paint: {
-        "fill-extrusion-color": "#cbd5e1",
+        "fill-extrusion-color": ramp(HEIGHT_SOURCE_RAMPS.levels, ["coalesce", ["get", "render_height"], 6]),
         "fill-extrusion-height": ["coalesce", ["get", "render_height"], 6],
         "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
-        "fill-extrusion-opacity": 0.6,
+        ...BUILDING_EXTRUSION_PAINT,
       },
     },
     before,
   );
+}
+
+/** Road width in pixels for a carriageway of `m` metres, at Bangkok's latitude (exponential with zoom, so it stays to scale). */
+const metres = (m: number, minPx = 0.5): ExpressionSpecification => [
+  "interpolate",
+  ["exponential", 2],
+  ["zoom"],
+  12,
+  Math.max(minPx, m * 0.027),
+  20,
+  m * 6.9,
+];
+
+type Paint = [layer: string, property: Parameters<MapLibreMap["setPaintProperty"]>[1], value: Parameters<MapLibreMap["setPaintProperty"]>[2]];
+
+/**
+ * Re-colours the pale Positron basemap into a quiet but recognisable city:
+ * green parks, blue water, asphalt roads drawn to their real width with light
+ * kerbs, warm ground, and a sky with haze at the horizon when the view tilts.
+ * Only paint properties change; the basemap's data, labels and attribution are
+ * untouched, and missing layers are skipped.
+ */
+export function applyRealisticBasemap(map: MapLibreMap) {
+  const paints: Paint[] = [
+    ["background", "background-color", "#ebe7df"],
+    ["landuse_residential", "fill-color", "#e6e1d8"],
+    ["park", "fill-color", "#c9dfb5"],
+    ["landcover_wood", "fill-color", "#b4d39c"],
+    ["water", "fill-color", "#9cc3dd"],
+    ["waterway", "line-color", "#8cb8d6"],
+    ["building", "fill-color", "#ddd6cb"],
+    ["building", "fill-outline-color", "#cfc6b8"],
+    ["highway_path", "line-color", "#f6f2ea"],
+    ["highway_minor", "line-color", "#b9b9b6"],
+    ["highway_minor", "line-width", metres(7)],
+    ["highway_major_casing", "line-color", "#f4f1ea"],
+    ["highway_major_casing", "line-width", metres(22, 1)],
+    ["highway_major_inner", "line-color", "#a3a3a0"],
+    ["highway_major_inner", "line-width", metres(18, 0.8)],
+    ["highway_motorway_casing", "line-color", "#f4f1ea"],
+    ["highway_motorway_casing", "line-width", metres(30, 1.2)],
+    ["highway_motorway_inner", "line-color", "#959592"],
+    ["highway_motorway_inner", "line-width", metres(26, 1)],
+    ["highway_motorway_bridge_casing", "line-color", "#f4f1ea"],
+    ["highway_motorway_bridge_casing", "line-width", metres(30, 1.2)],
+    ["highway_motorway_bridge_inner", "line-color", "#8d8d8a"],
+    ["highway_motorway_bridge_inner", "line-width", metres(26, 1)],
+    ["railway_transit", "line-color", "#9ca3af"],
+    ["railway", "line-color", "#9ca3af"],
+    ["highway-name-minor", "text-color", "#f8fafc"],
+    ["highway-name-minor", "text-halo-color", "#6b7280"],
+    ["highway-name-major", "text-color", "#f8fafc"],
+    ["highway-name-major", "text-halo-color", "#57534e"],
+  ];
+  for (const [layer, property, value] of paints) {
+    if (map.getLayer(layer)) map.setPaintProperty(layer, property, value);
+  }
+  // Sunlight from the south-west, high in the sky: walls facing it are bright, the others shaded.
+  map.setLight({ anchor: "map", position: [1.5, 210, 35], color: "#fffaf0", intensity: 0.32 });
+  map.setSky({
+    "sky-color": "#a9cbe8",
+    "horizon-color": "#e9eef2",
+    "fog-color": "#e9eef2",
+    "sky-horizon-blend": 0.6,
+    "horizon-fog-blend": 0.7,
+    "fog-ground-blend": 0.85,
+    "atmosphere-blend": 0,
+  });
 }

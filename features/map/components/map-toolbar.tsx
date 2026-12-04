@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Crosshair, RotateCcw, Square } from "lucide-react";
+import { Box, Crosshair, Focus, Orbit, RotateCcw, RotateCw, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { usePlanner } from "@/features/planner/planner-context";
 import { usePlannerStore } from "@/store/planner-store";
@@ -13,6 +13,8 @@ export function MapToolbar() {
   const hasPlot = usePlannerStore((s) => s.plot !== null);
   const designId = usePlannerStore((s) => s.designId);
   const setDesignId = usePlannerStore((s) => s.setDesignId);
+  const orbiting = usePlannerStore((s) => s.orbiting);
+  const setOrbiting = usePlannerStore((s) => s.setOrbiting);
   const { designs, designsPending } = usePlanner();
   const options = designs && !designsPending ? designs.designs : [];
   return (
@@ -42,11 +44,28 @@ export function MapToolbar() {
           ))}
         </div>
       )}
+      <div className="flex items-center rounded-md bg-muted p-0.5" role="group" aria-label="Turn the view">
+        <Button size="icon-xs" variant="ghost" onClick={() => send({ kind: "rotate", deltaDeg: -45 })} aria-label="Turn the view left 45°" title="Turn left 45° (or right-drag / Ctrl + drag the map to turn freely through 360°)">
+          <RotateCcw />
+        </Button>
+        <Button
+          size="xs"
+          variant={orbiting ? "default" : "ghost"}
+          onClick={() => setOrbiting(!orbiting)}
+          aria-pressed={orbiting}
+          title="Circle slowly around the plot (360°). Click or scroll the map to stop."
+        >
+          <Orbit /> Orbit
+        </Button>
+        <Button size="icon-xs" variant="ghost" onClick={() => send({ kind: "rotate", deltaDeg: 45 })} aria-label="Turn the view right 45°" title="Turn right 45° (or right-drag / Ctrl + drag the map to turn freely through 360°)">
+          <RotateCw />
+        </Button>
+      </div>
       <Button size="xs" variant="ghost" disabled={!hasPlot} onClick={() => send({ kind: "fit-plot" })} title="Fit the plot in view">
         <Crosshair /> Fit
       </Button>
       <Button size="xs" variant="ghost" onClick={() => send({ kind: "reset-camera" })} title="Reset camera angle and position">
-        <RotateCcw /> Camera
+        <Focus /> Reset view
       </Button>
     </div>
   );

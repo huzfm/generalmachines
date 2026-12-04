@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MassingModel } from "@/features/envelope/lib/massing";
 import { deriveDesigns, deriveSite } from "@/features/planner/derive";
-import { EXAMPLE_SITE } from "@/features/plot/lib/example-site";
+import { SOI_ARI_SITE } from "@/features/plot/lib/example-site";
 import type { ZoneMatch } from "@/features/regulations/engine/types";
 import { areaOutside, totalArea, unionPolygons } from "@/lib/geo/polygons";
 import { area } from "@/lib/geo/ring";
@@ -12,7 +12,7 @@ import { MAX_ADJUST_ITERATIONS, MIN_PIECE_M2, generateDesigns, type DesignContex
 
 const zoneMatch: ZoneMatch = { status: "inside", parts: [{ zone: "ย.9", areaM2: 1, share: 1 }], unmappedM2: 0 };
 const example = (roadWidthM: number, floorHeightM = 3.2) =>
-  deriveDesigns(deriveSite({ plot: EXAMPLE_SITE.plot, roadEdgeIndex: 0, roadWidthM, buildingType: "condo" }, { zoneMatch, nearestStationM: 425 }), floorHeightM)!;
+  deriveDesigns(deriveSite({ plot: SOI_ARI_SITE.plot, roadEdgeIndex: 0, roadWidthM, buildingType: "condo" }, { zoneMatch, nearestStationM: 425 }), floorHeightM)!;
 
 /** Invariants every generated design must satisfy, checked here without the compliance engine. */
 function expectSound(d: Design, ctx: DesignContext) {

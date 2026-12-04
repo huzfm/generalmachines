@@ -41,15 +41,17 @@ test("complete workflow on the production build", async ({ page }, info) => {
   // 1–2. Empty state, then the real example site.
   await expect(page.getByText("No plot yet")).toBeVisible();
   await page.getByRole("button", { name: "Load example site" }).click();
-  await expect(page.getByText("Soi Ari 4, Phaya Thai (illustrative plot)")).toBeVisible();
+  await expect(page.getByText("Ekkamai (Sukhumvit 63), Watthana (illustrative plot)")).toBeVisible();
   await expect(inputs(page).getByText(/Zone ย\.9/)).toBeVisible({ timeout: 30_000 });
-  await expect(inputs(page).getByText(/Assumed 8 m right-of-way/)).toBeVisible();
+  await expect(inputs(page).getByText(/Assumed 20 m right-of-way/)).toBeVisible();
   await expect(conceptCard(page, /A · Compact tower/)).toBeVisible();
   await expect(conceptCard(page, /B · Low-rise, wide/)).toBeVisible();
   await expect(results(page).getByText(/Does A meet the rules\?/)).toBeVisible();
   await expect(results(page).getByText(/What the rules allow on this/)).toBeVisible();
   const exampleA = await conceptCard(page, /A · Compact tower/).innerText();
-  expect(exampleA).toMatch(/A 7-storey building/);
+  // A large plot on a 20 m road: the compact concept is a high-rise tower.
+  const storeys = Number(/A (\d+)-storey building/.exec(exampleA)?.[1]);
+  expect(storeys).toBeGreaterThan(20);
   await page.screenshot({ path: info.outputPath("01-example.png") });
 
   // 3. Draw an irregular plot on the map (pentagon with a re-entrant corner), inside ย.9 near the example.
@@ -165,8 +167,9 @@ test("rapid switching does not crash or leave stale state", async ({ page }) => 
   }
   // Rapid road-width typing: the final value wins.
   const w = inputs(page).locator("#road-width");
-  for (const v of ["9", "10", "11", "12", "13", "8"]) await w.fill(v);
-  await expect(conceptCard(page, /A · Compact tower/)).toContainText("A 7-storey building");
+  const settled = await conceptCard(page, /A · Compact tower/).innerText();
+  for (const v of ["9", "10", "11", "12", "13", "20"]) await w.fill(v);
+  await expect.poll(async () => conceptCard(page, /A · Compact tower/).innerText()).toEqual(settled);
   // Repeated draw / clear / example.
   for (let i = 0; i < 4; i++) {
     await inputs(page).getByRole("button", { name: /Clear/ }).click();
@@ -222,6 +225,33 @@ test("both side panels collapse to rails and reopen, and the map takes the space
   await expect(inputs(page).locator("#road-width")).toBeVisible();
   await expect(conceptCard(page, /A · Compact tower/)).toBeVisible();
   await expect.poll(mapWidth).toBeLessThan(before + 2);
+});
+
+test("the view turns through 360°: rotate buttons and orbit", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Load example site" }).click();
+  await expect(conceptCard(page, /A · Compact tower/)).toBeVisible({ timeout: 30_000 });
+  // MapLibre's compass needle is rotated by the map bearing.
+  const bearing = () =>
+    page.locator(".maplibregl-ctrl-compass .maplibregl-ctrl-icon").evaluate((el) => {
+      // "… rotateZ(roll) rotateX(pitch) rotateZ(bearing)": the bearing is the last rotateZ.
+      const all = [...(el as HTMLElement).style.transform.matchAll(/rotateZ\((-?[\d.]+)deg\)/g)];
+      if (!all.length) throw new Error(`compass transform not understood: ${(el as HTMLElement).style.transform}`);
+      return ((Number(all[all.length - 1][1]) % 360) + 360) % 360;
+    });
+  const start = await bearing();
+  // Eight quick 45° turns (faster than each animation): a full circle, back to the start.
+  for (let i = 0; i < 8; i++) await page.getByRole("button", { name: "Turn the view right 45°" }).click();
+  await expect.poll(async () => { const d = Math.abs((await bearing()) - start) % 360; return Math.min(d, 360 - d); }).toBeLessThan(1);
+  await page.getByRole("button", { name: "Turn the view left 45°" }).click();
+  await expect.poll(bearing).not.toBeCloseTo(start, 0);
+  const before = await bearing();
+  await page.getByRole("button", { name: /Orbit/ }).click();
+  await expect.poll(async () => Math.abs((await bearing()) - before), { timeout: 10_000 }).toBeGreaterThan(10);
+  // Touching the map stops the orbit.
+  const box = (await page.getByRole("main").boundingBox())!;
+  await page.mouse.click(box.x + box.width - 80, box.y + box.height - 120);
+  await expect(page.getByRole("button", { name: /Orbit/ })).toHaveAttribute("aria-pressed", "false");
 });
 
 test("narrow screen fallback stacks the map above the panels", async ({ page }) => {

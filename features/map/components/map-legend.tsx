@@ -4,7 +4,7 @@ import { RULE_LABELS } from "@/features/regulations/engine/labels";
 import { DEFAULT_HEIGHT_M, LEVEL_HEIGHT_M } from "@/features/site-context/lib/context-buildings";
 import { DESIGN_COLOURS } from "@/features/viewer/lib/design-scene";
 import { MASSING_COLOURS } from "@/features/viewer/lib/massing-scene";
-import { EXCLUSION_COLOURS, HEIGHT_SOURCE_COLOURS } from "../lib/map-style";
+import { EXCLUSION_COLOURS, HEIGHT_SOURCE_RAMPS, rampSwatch } from "../lib/map-style";
 
 const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 
@@ -39,9 +39,10 @@ export function MapLegend({ context }: { context: ContextStatus }) {
       </div>
       <div className="space-y-1">
         <p className="font-medium">Building concept (3D)</p>
-        <Swatch colour={hex(DESIGN_COLOURS.glass)} label="Glazing" />
-        <Swatch colour={hex(DESIGN_COLOURS.spandrel)} label="Floor slab band" />
+        <Swatch colour={hex(DESIGN_COLOURS.glass)} label="Glazing (ground-floor lobby darker)" />
+        <Swatch colour={hex(DESIGN_COLOURS.slab)} label="Floor slab edge" />
         <Swatch colour={hex(DESIGN_COLOURS.roof)} label="Roof" />
+        <Swatch colour={hex(DESIGN_COLOURS.ground)} label="Open ground on the plot" />
         <Swatch colour={hex(DESIGN_COLOURS.fail)} label="Floors failing the selected check" />
         <Swatch colour={hex(DESIGN_COLOURS.closest)} label="Floor closest to the selected limit" />
       </div>
@@ -56,9 +57,9 @@ export function MapLegend({ context }: { context: ContextStatus }) {
         <p className="font-medium">Surrounding buildings (OSM)</p>
         {context.state === "ready" ? (
           <>
-            <Swatch colour={HEIGHT_SOURCE_COLOURS.recorded} label={`Recorded height (${context.counts.recorded})`} />
-            <Swatch colour={HEIGHT_SOURCE_COLOURS.levels} label={`Estimated: levels × ${LEVEL_HEIGHT_M} m (${context.counts.levels})`} />
-            <Swatch colour={HEIGHT_SOURCE_COLOURS.default} label={`No height data, drawn at ${DEFAULT_HEIGHT_M} m (${context.counts.default})`} />
+            <Swatch colour={rampSwatch(HEIGHT_SOURCE_RAMPS.recorded)} label={`Recorded height (${context.counts.recorded}); taller is bluer`} />
+            <Swatch colour={rampSwatch(HEIGHT_SOURCE_RAMPS.levels)} label={`Estimated: levels × ${LEVEL_HEIGHT_M} m (${context.counts.levels})`} />
+            <Swatch colour={HEIGHT_SOURCE_RAMPS.default.low} label={`No height data, drawn at ${DEFAULT_HEIGHT_M} m (${context.counts.default})`} />
             <Swatch colour="#64748b" label="Existing building on the plot (outline only)" />
           </>
         ) : context.state === "loading" ? (

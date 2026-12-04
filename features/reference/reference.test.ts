@@ -5,7 +5,7 @@ import { rect, siteContext, stack } from "@/features/designs/lib/fixtures";
 import { generateDesigns } from "@/features/designs/lib/generate";
 import { computeEnvelope } from "@/features/envelope/lib/compute-envelope";
 import { deriveDesigns, deriveSite, measureAndValidate } from "@/features/planner/derive";
-import { EXAMPLE_SITE } from "@/features/plot/lib/example-site";
+import { SOI_ARI_SITE } from "@/features/plot/lib/example-site";
 import { measurePlot } from "@/features/plot/lib/measure";
 import type { ZoneMatch } from "@/features/regulations/engine/types";
 import type { LngLatRing, Ring2 } from "@/types/geo";
@@ -21,7 +21,7 @@ const status = (r: ReturnType<typeof checkDesign>, id: string) => r.checks.find(
 
 describe("coordinates and measurement vs an independent geodesic reference (Turf)", () => {
   const cases: [string, LngLatRing][] = [
-    ["example plot (Soi Ari 4)", EXAMPLE_SITE.plot],
+    ["example plot (Soi Ari 4)", SOI_ARI_SITE.plot],
     [
       "large 600 m × 400 m block in Bangkok",
       [
@@ -171,7 +171,7 @@ describe("generated designs on the reference plot respect the storey rule", () =
 });
 
 describe("input validation in the pipeline", () => {
-  const plot = EXAMPLE_SITE.plot;
+  const plot = SOI_ARI_SITE.plot;
   const site = (roadWidthM: number) => deriveSite({ plot, roadEdgeIndex: 0, roadWidthM, buildingType: "condo" }, { zoneMatch: inY9(), nearestStationM: null });
 
   for (const w of [0, -5, Number.NaN, 500]) {

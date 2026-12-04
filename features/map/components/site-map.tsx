@@ -24,7 +24,9 @@ import {
   BANGKOK_DEFAULT_VIEW,
   EXCLUSION_COLOURS,
   FALLBACK_BUILDINGS_LAYER_ID,
-  HEIGHT_SOURCE_COLOURS,
+  BUILDING_EXTRUSION_PAINT,
+  applyRealisticBasemap,
+  contextBuildingColour,
   addFallbackBuildings,
   zoneColourExpression,
   zoneLatinLabel,
@@ -90,6 +92,7 @@ function setVisible(map: maplibregl.Map, ids: string[], on: boolean) {
 export default function SiteMap() {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const rotateTargetRef = useRef<number | null>(null);
   const drawRef = useRef<TerraDraw | null>(null);
   const threeRef = useRef<ThreeLayer | null>(null);
   const massingRef = useRef<MassingScene | null>(null);
@@ -131,7 +134,7 @@ export default function SiteMap() {
         zoom: BANGKOK_DEFAULT_VIEW.zoom,
         pitch: VIEW_3D.pitch,
         bearing: VIEW_3D.bearing,
-        maxPitch: 80,
+        maxPitch: 85,
         attributionControl: { compact: false, customAttribution: ATTRIBUTION },
       });
     } catch (e) {
@@ -162,6 +165,7 @@ export default function SiteMap() {
     map.once("load", () => {
       clearTimeout(loadTimer);
       const beforeSymbols = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
+      applyRealisticBasemap(map);
 
       // Zoning: fill under labels, outline, and Latin zone codes (basemap fonts lack Thai glyphs).
       map.addSource("zoning", { type: "geojson", data: EMPTY });
@@ -183,10 +187,10 @@ export default function SiteMap() {
         type: "fill-extrusion",
         source: "context",
         paint: {
-          "fill-extrusion-color": ["match", ["get", "heightSource"], "recorded", HEIGHT_SOURCE_COLOURS.recorded, "levels", HEIGHT_SOURCE_COLOURS.levels, HEIGHT_SOURCE_COLOURS.default],
+          "fill-extrusion-color": contextBuildingColour,
           "fill-extrusion-height": ["get", "heightM"],
           "fill-extrusion-base": ["get", "minHeightM"],
-          "fill-extrusion-opacity": 0.75,
+          ...BUILDING_EXTRUSION_PAINT,
         },
       });
 
@@ -479,6 +483,8 @@ export default function SiteMap() {
     three.invalidate();
   }, [ready, massing]);
 
+  const designShown = usePlannerStore((s) => s.designId) !== null && !planner.designsPending && !!planner.designs?.designs.length;
+
   useEffect(() => {
     const scene = massingRef.current;
     if (!ready || !scene) return;
@@ -490,25 +496,27 @@ export default function SiteMap() {
       opacity: envelopeOpacity,
       selectedFloor,
       highlight: highlightRuleId ? (SPATIAL_HIGHLIGHT[highlightRuleId] ?? null) : null,
+      ghost: layers.design && designShown,
     });
     threeRef.current?.invalidate();
-  }, [ready, massing, layers, envelopeOpacity, selectedFloor, highlightRuleId]);
+  }, [ready, massing, layers, envelopeOpacity, selectedFloor, highlightRuleId, designShown]);
 
   // ── Selected building concept: rebuilt only when that design changes ────
   const design = planner.designsPending ? null : (planner.designs?.designs.find((d) => d.id === designId) ?? null);
   const designOrigin = planner.designs?.origin ?? null;
+  const designPlot = planner.designs?.plot ?? null;
   useEffect(() => {
     const three = threeRef.current;
     const scene = designRef.current;
     if (!ready || !three || !scene) return;
     if (design && designOrigin && design.geometry.floors.length) {
       three.setOrigin(designOrigin);
-      scene.setDesign(design.geometry);
+      scene.setDesign(design.geometry, designPlot);
     } else {
       scene.setDesign(null);
     }
     three.invalidate();
-  }, [ready, design, designOrigin]);
+  }, [ready, design, designOrigin, designPlot]);
 
   useEffect(() => {
     if (!ready || !designRef.current) return;
@@ -557,17 +565,32 @@ export default function SiteMap() {
         break;
       }
       case "fit-plot": {
+        usePlannerStore.getState().setOrbiting(false);
         const plot = usePlannerStore.getState().plot;
         if (plot) map.fitBounds(plotBounds(plot), { padding: 160, maxZoom: 18.2, duration: 800 });
         break;
       }
       case "reset-camera": {
+        usePlannerStore.getState().setOrbiting(false);
         const { plot, viewMode: mode } = usePlannerStore.getState();
         const cam = mode === "2d" ? { pitch: 0, bearing: 0 } : VIEW_3D;
         if (plot) map.fitBounds(plotBounds(plot), { padding: 160, maxZoom: 18.2, duration: 800, ...cam });
         else map.easeTo({ center: BANGKOK_DEFAULT_VIEW.center, zoom: BANGKOK_DEFAULT_VIEW.zoom, duration: 800, ...cam });
         break;
       }
+      case "rotate":
+        usePlannerStore.getState().setOrbiting(false);
+      {
+        // Quick repeated clicks add up from where the last turn is heading, not from a half-finished angle.
+        const target = (rotateTargetRef.current ?? map.getBearing()) + command.deltaDeg;
+        rotateTargetRef.current = target;
+        map.easeTo({ bearing: target, duration: 500 });
+        // Registered after easeTo: starting it ends the previous turn, which fires its own moveend.
+        map.once("moveend", () => {
+          if (rotateTargetRef.current === target) rotateTargetRef.current = null;
+        });
+      }
+        break;
       case "reset-workspace":
         draw.clear();
         draw.setMode("select");
@@ -578,6 +601,42 @@ export default function SiteMap() {
         break;
     }
   }, [ready, command]);
+
+  // ── Orbit: circle the plot, 360°, until the user takes over ──────────────
+  const orbiting = usePlannerStore((s) => s.orbiting);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map || !orbiting) return;
+    const { plot, setOrbiting, viewMode, setViewMode } = usePlannerStore.getState();
+    if (viewMode === "2d") setViewMode("3d");
+    let raf = 0;
+    let last = 0;
+    const step = (t: number) => {
+      if (last) map.setBearing((map.getBearing() + (t - last) * 0.012) % 360); // 12° per second
+      last = t;
+      raf = requestAnimationFrame(step);
+    };
+    const start = () => {
+      raf = requestAnimationFrame(step);
+    };
+    if (plot) {
+      // Centre on the plot first, then turn around it.
+      const lng = plot.slice(0, -1).reduce((a, p) => a + p[0], 0) / (plot.length - 1);
+      const lat = plot.slice(0, -1).reduce((a, p) => a + p[1], 0) / (plot.length - 1);
+      map.once("moveend", start);
+      map.easeTo({ center: [lng, lat], pitch: Math.max(map.getPitch(), 50), duration: 700 });
+    } else start();
+    const stop = () => setOrbiting(false);
+    const canvas = map.getCanvasContainer();
+    canvas.addEventListener("pointerdown", stop);
+    canvas.addEventListener("wheel", stop, { passive: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      map.off("moveend", start);
+      canvas.removeEventListener("pointerdown", stop);
+      canvas.removeEventListener("wheel", stop);
+    };
+  }, [ready, orbiting]);
 
   // ── Picking the road edge by clicking the map ────────────────────────────
   useEffect(() => {

@@ -68,7 +68,8 @@ export function HelpDialog() {
             <li><span className="font-medium text-foreground">Verified / Assumed / Not modelled</span>: how firmly each rule value is established from the legal text.</li>
           </ul>
           <p className="mt-4 text-[11px] text-muted-foreground">
-            Map: drag to pan, right-drag or Ctrl-drag to rotate and tilt, scroll to zoom. Use 2D for ground-level setbacks and 3D for heights.
+            Map: drag to pan, scroll to zoom. Right-drag (or Ctrl + drag, or two fingers on a touchpad) turns the view a full 360° and tilts it.
+            The ↺ / ↻ buttons turn it 45°, Orbit circles the plot, and Shift + arrow keys also rotate. Use 2D for ground-level setbacks and 3D for heights.
           </p>
         </Dialog.Popup>
       </Dialog.Portal>

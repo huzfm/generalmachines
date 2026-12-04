@@ -6,7 +6,8 @@ enter the road's right-of-way and choose a building type. The tool then shows:
 - the building space they allow;
 - two generated building concepts in 3D among the real surrounding buildings, each with an independent pass/fail checklist.
 
-Everything updates as you edit. Press **Load example site** for a real plot in ย.9.
+Everything updates as you edit. Press **Load example site** for a large plot on Ekkamai Road in ย.9, where a high-rise is
+allowed. Right-drag (or Ctrl + drag) turns the 3D view through 360°; the ↺ / ↻ buttons turn it 45° and **Orbit** circles the plot.
 
 **Supported:**
 - any simple plot outline in ย.9;

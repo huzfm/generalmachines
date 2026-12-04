@@ -1,104 +1,141 @@
 import * as THREE from "three";
 import type { DesignGeometry } from "@/features/designs/types";
-import { extrudePolygons } from "./extrude";
+import { differencePolygons } from "@/lib/geo/polygons";
+import type { Polygon2, Ring2 } from "@/types/geo";
+import { extrudePolygons, outlineGeometry } from "./extrude";
 
 export const DESIGN_COLOURS = {
-  spandrel: 0xe7e5e4,
-  glass: 0x7dd3fc,
-  roof: 0x57534e,
+  slab: 0xe7e2da,
+  glass: 0x5f93b8,
+  lobby: 0x3f6f8f,
+  roof: 0x6b7280,
+  ground: 0x8fbf7f,
   fail: 0xef4444,
   closest: 0xf59e0b,
 } as const;
 
-/** Spandrel (solid band at each floor's base) as a share of floor height, capped at 1 m. */
-const SPANDREL_SHARE = 0.32;
-const SPANDREL_MAX_M = 1;
+/** Slab edge (solid band at each floor's base) as a share of floor height, capped. */
+const SLAB_SHARE = 0.18;
+const SLAB_MAX_M = 0.6;
 /** Mullion spacing on glazing (m). Purely visual. */
 const MULLION_SPACING_M = 1.5;
+/** Open ground is drawn as a thin landscaped layer, well below any floor. */
+const GROUND_THICKNESS_M = 0.12;
 
 /**
- * Vertical mullion lines drawn on a canvas. ExtrudeGeometry gives wall UVs in
- * metres, so repeating every MULLION_SPACING_M puts a mullion every 1.5 m.
+ * Glazing texture: vertical mullions with a soft vertical sheen, so facades read
+ * as curtain wall rather than flat colour. ExtrudeGeometry gives wall UVs in
+ * metres, so one repeat per MULLION_SPACING_M puts a mullion every 1.5 m.
  */
-function mullionTexture(): THREE.Texture | null {
+function glassTexture(): THREE.Texture | null {
   if (typeof document === "undefined") return null;
   const c = document.createElement("canvas");
   c.width = 64;
-  c.height = 4;
+  c.height = 64;
   const ctx = c.getContext("2d");
   if (!ctx) return null;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, 64, 4);
-  ctx.fillStyle = "#475569";
-  ctx.fillRect(0, 0, 5, 4);
+  const g = ctx.createLinearGradient(0, 0, 64, 0);
+  g.addColorStop(0, "#c9d7e3");
+  g.addColorStop(0.5, "#ffffff");
+  g.addColorStop(1, "#dbe6ef");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillStyle = "#334155";
+  ctx.fillRect(0, 0, 4, 64);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = THREE.RepeatWrapping;
   t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(1 / MULLION_SPACING_M, 1);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
   return t;
 }
 
 /**
- * Renders one generated building. Details are cut from each floor's own
- * polygon: spandrel and glazing bands split the floor's height, and the roof
- * is the top floor's cap. So no detail extends beyond the floor that was
- * checked. Geometry is rebuilt only when the design changes, and old buffers
- * are disposed.
+ * Renders one generated building. Every part is cut from the checked floor
+ * polygons and stays within each floor's height: a slab band at the base, a
+ * glazed band above it (darker lobby glazing on the ground floor), and the top
+ * floor's cap as the roof, outlined as a parapet line. Nothing is added above
+ * the checked height. Open ground (plot minus the ground floor) is drawn as a
+ * thin landscaped layer. Geometry is rebuilt only when the design changes, and
+ * old buffers are disposed.
  */
 export class DesignScene {
   readonly root = new THREE.Group();
   private floorObjects = new Map<number, THREE.Mesh[]>();
-  private texture = mullionTexture();
+  private texture = glassTexture();
   private mats = {
-    spandrel: new THREE.MeshLambertMaterial({ color: DESIGN_COLOURS.spandrel, side: THREE.DoubleSide }),
-    glass: new THREE.MeshLambertMaterial({
+    slab: new THREE.MeshLambertMaterial({ color: DESIGN_COLOURS.slab, side: THREE.DoubleSide }),
+    glass: new THREE.MeshPhongMaterial({
       color: DESIGN_COLOURS.glass,
       map: this.texture,
+      specular: 0xdbeafe,
+      shininess: 90,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
+      side: THREE.DoubleSide,
+    }),
+    lobby: new THREE.MeshPhongMaterial({
+      color: DESIGN_COLOURS.lobby,
+      map: this.texture,
+      specular: 0xdbeafe,
+      shininess: 60,
       side: THREE.DoubleSide,
     }),
     roof: new THREE.MeshLambertMaterial({ color: DESIGN_COLOURS.roof, side: THREE.DoubleSide }),
+    ground: new THREE.MeshLambertMaterial({ color: DESIGN_COLOURS.ground, side: THREE.DoubleSide }),
     fail: new THREE.MeshLambertMaterial({ color: DESIGN_COLOURS.fail, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
     closest: new THREE.MeshLambertMaterial({ color: DESIGN_COLOURS.closest, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
-    edge: new THREE.LineBasicMaterial({ color: 0x44403c }),
+    edge: new THREE.LineBasicMaterial({ color: 0x1f2937, transparent: true, opacity: 0.45 }),
+    parapet: new THREE.LineBasicMaterial({ color: 0xf8fafc }),
   };
 
-  setDesign(geometry: DesignGeometry | null) {
+  setDesign(geometry: DesignGeometry | null, plot: Ring2 | null = null) {
     const t0 = performance.now();
-    this.build(geometry);
+    this.build(geometry, plot);
     performance.measure("viewer:setDesign", { start: t0, end: performance.now() });
   }
 
-  private build(geometry: DesignGeometry | null) {
+  private add(obj: THREE.Object3D) {
+    obj.frustumCulled = false;
+    this.root.add(obj);
+  }
+
+  private build(geometry: DesignGeometry | null, plot: Ring2 | null) {
     for (const child of [...this.root.children]) {
       this.root.remove(child);
       (child as THREE.Mesh).geometry?.dispose();
     }
     this.floorObjects.clear();
-    if (!geometry) return;
+    if (!geometry || !geometry.floors.length) return;
+
+    // Open ground around the building.
+    if (plot) {
+      const plotPoly: Polygon2[] = [{ outer: plot, holes: [] }];
+      const open = differencePolygons(plotPoly, geometry.floors[0].footprints);
+      const g = extrudePolygons(open, 0, GROUND_THICKNESS_M);
+      if (g) this.add(new THREE.Mesh(g, this.mats.ground));
+    }
+
     const last = geometry.floors.length - 1;
     geometry.floors.forEach((f, i) => {
       const h = f.toM - f.fromM;
-      const spandrelTop = f.fromM + Math.min(SPANDREL_MAX_M, h * SPANDREL_SHARE);
+      const slabTop = f.fromM + Math.min(SLAB_MAX_M, h * SLAB_SHARE);
       const meshes: THREE.Mesh[] = [];
-      const spandrel = extrudePolygons(f.footprints, f.fromM, spandrelTop);
-      const glass = extrudePolygons(f.footprints, spandrelTop, f.toM);
-      if (spandrel) meshes.push(new THREE.Mesh(spandrel, this.mats.spandrel));
+      const slab = extrudePolygons(f.footprints, f.fromM, slabTop);
+      const glass = extrudePolygons(f.footprints, slabTop, f.toM);
+      if (slab) meshes.push(new THREE.Mesh(slab, this.mats.slab));
       // ExtrudeGeometry groups: 0 = caps, 1 = walls. The top floor's cap is the roof.
-      if (glass) meshes.push(new THREE.Mesh(glass, [i === last ? this.mats.roof : this.mats.spandrel, this.mats.glass]));
+      if (glass) meshes.push(new THREE.Mesh(glass, [i === last ? this.mats.roof : this.mats.slab, i === 0 ? this.mats.lobby : this.mats.glass]));
       for (const m of meshes) {
-        m.frustumCulled = false;
         m.userData.floorIndex = f.index;
         m.userData.material = m.material;
-        this.root.add(m);
+        this.add(m);
       }
-      if (glass) {
-        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(glass, 30), this.mats.edge);
-        edges.frustumCulled = false;
-        this.root.add(edges);
-      }
+      // A line at each slab edge defines the storeys; corners come from the edges of the glazing.
+      this.add(new THREE.LineSegments(outlineGeometry(f.footprints, f.fromM), this.mats.edge));
+      if (glass) this.add(new THREE.LineSegments(new THREE.EdgesGeometry(glass, 30), this.mats.edge));
+      if (i === last) this.add(new THREE.LineSegments(outlineGeometry(f.footprints, f.toM), this.mats.parapet));
       this.floorObjects.set(f.index, meshes);
     });
   }

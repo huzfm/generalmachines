@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { EXAMPLE_SITE } from "@/features/plot/lib/example-site";
+import { SOI_ARI_SITE } from "@/features/plot/lib/example-site";
 import { usePlannerStore } from "@/store/planner-store";
 import type { LngLatRing } from "@/types/geo";
 import { deriveMassing, deriveSite, type SiteContext } from "./derive";
@@ -20,7 +20,7 @@ function recompute() {
 describe("reactive recalculation", () => {
   beforeEach(() => {
     const s = usePlannerStore.getState();
-    s.setPlot(EXAMPLE_SITE.plot);
+    s.setPlot(SOI_ARI_SITE.plot);
     s.setRoadEdgeIndex(0);
     s.setRoadWidthM(12);
     s.setBuildingType("condo");
@@ -59,7 +59,7 @@ describe("reactive recalculation", () => {
 
   it("moving a vertex updates area and massing", () => {
     const before = recompute();
-    const moved: LngLatRing = EXAMPLE_SITE.plot.map((p) => [...p] as [number, number]);
+    const moved: LngLatRing = SOI_ARI_SITE.plot.map((p) => [...p] as [number, number]);
     moved[2] = [moved[2][0] + 0.0001, moved[2][1] + 0.0001];
     usePlannerStore.getState().setPlot(moved);
     const after = recompute();

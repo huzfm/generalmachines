@@ -35,7 +35,8 @@ export type MapCommand =
   | { kind: "fly-to"; center: LngLat; zoom?: number; nonce: number }
   | { kind: "fit-plot"; nonce: number }
   | { kind: "reset-camera"; nonce: number }
-  | { kind: "reset-workspace"; nonce: number };
+  | { kind: "reset-workspace"; nonce: number }
+  | { kind: "rotate"; deltaDeg: number; nonce: number };
 
 type CommandInput =
   | { kind: "draw" }
@@ -44,7 +45,8 @@ type CommandInput =
   | { kind: "fly-to"; center: LngLat; zoom?: number }
   | { kind: "fit-plot" }
   | { kind: "reset-camera" }
-  | { kind: "reset-workspace" };
+  | { kind: "reset-workspace" }
+  | { kind: "rotate"; deltaDeg: number };
 
 interface PlannerState {
   plot: LngLatRing | null;
@@ -90,6 +92,9 @@ interface PlannerState {
   clearFloorHighlight: () => void;
   /** Side panels; collapsing one gives the map its space. Not reset with the workspace. */
   panels: { inputs: boolean; results: boolean };
+  /** Camera slowly circles the plot until the user touches the map. */
+  orbiting: boolean;
+  setOrbiting: (on: boolean) => void;
   togglePanel: (which: "inputs" | "results") => void;
   /** Back to a blank workspace: no plot, default inputs, layers and camera. */
   resetWorkspace: () => void;
@@ -130,7 +135,7 @@ const initialInputs = () => ({
   pickingRoadEdge: false,
   drawing: false,
   viewMode: "3d" as ViewMode,
-  envelopeOpacity: 0.18,
+  envelopeOpacity: 0.14,
   floorHeightM: DEFAULT_FLOOR_HEIGHT_M,
   selectedFloor: null as number | null,
   highlightRuleId: null as string | null,
@@ -144,6 +149,8 @@ export const usePlannerStore = create<PlannerState>()((set) => ({
   ...initialInputs(),
   command: null,
   panels: { inputs: true, results: true },
+  orbiting: false,
+  setOrbiting: (orbiting) => set({ orbiting }),
   togglePanel: (which) => set((s) => ({ panels: { ...s.panels, [which]: !s.panels[which] } })),
 
   setPlot: (plot) =>
@@ -169,5 +176,5 @@ export const usePlannerStore = create<PlannerState>()((set) => ({
   setDesignId: (designId) => set({ designId, highlightFloors: [], highlightRuleId: null }),
   setHighlight: (highlightRuleId, highlightFloors = [], highlightTone = "fail") => set({ highlightRuleId, highlightFloors, highlightTone }),
   clearFloorHighlight: () => set((s) => (s.highlightFloors.length ? { highlightFloors: [] } : s)),
-  resetWorkspace: () => set({ ...initialInputs(), command: { kind: "reset-workspace", nonce: ++nonce } }),
+  resetWorkspace: () => set({ ...initialInputs(), orbiting: false, command: { kind: "reset-workspace", nonce: ++nonce } }),
 }));

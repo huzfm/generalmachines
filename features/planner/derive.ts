@@ -122,14 +122,17 @@ export function deriveMassing(site: DerivedSite, scenarioId: ScenarioId, floorHe
 export interface Designs extends DesignSet {
   /** Lng/lat of the local frame the design geometry is in. */
   origin: LngLat;
+  /** The plot in that frame (for drawing the open ground around the building). */
+  plot: Ring2;
 }
 
 export function deriveDesigns(site: DerivedSite, floorHeightM: number): Designs | null {
   const { measurements, evaluation, siteInput } = site;
   if (!measurements || !evaluation || !siteInput) return null;
   const origin = measurements.projection.origin;
+  const plot = measurements.local;
   if (!floorHeightInRange(floorHeightM)) {
-    return { designs: [], blocked: [`Floor-to-floor height must be between ${FLOOR_HEIGHT_RANGE_M.min} and ${FLOOR_HEIGHT_RANGE_M.max} m.`], origin };
+    return { designs: [], blocked: [`Floor-to-floor height must be between ${FLOOR_HEIGHT_RANGE_M.min} and ${FLOOR_HEIGHT_RANGE_M.max} m.`], origin, plot };
   }
-  return { ...generateDesigns({ plot: measurements.local, site: siteInput, evaluation, floorHeightM }), origin: measurements.projection.origin };
+  return { ...generateDesigns({ plot, site: siteInput, evaluation, floorHeightM }), origin, plot };
 }
