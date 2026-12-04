@@ -1,0 +1,53 @@
+"use client";
+
+import { Box, Crosshair, RotateCcw, Square } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { usePlanner } from "@/features/planner/planner-context";
+import { usePlannerStore } from "@/store/planner-store";
+
+/** View controls. Zoom and the compass (orientation) are MapLibre's own control, top right. */
+export function MapToolbar() {
+  const viewMode = usePlannerStore((s) => s.viewMode);
+  const setViewMode = usePlannerStore((s) => s.setViewMode);
+  const send = usePlannerStore((s) => s.send);
+  const hasPlot = usePlannerStore((s) => s.plot !== null);
+  const designId = usePlannerStore((s) => s.designId);
+  const setDesignId = usePlannerStore((s) => s.setDesignId);
+  const { designs, designsPending } = usePlanner();
+  const options = designs && !designsPending ? designs.designs : [];
+  return (
+    <div className="flex flex-wrap gap-1 rounded-lg border bg-background/95 p-1 shadow-sm backdrop-blur" role="toolbar" aria-label="Map view">
+      <div className="flex rounded-md bg-muted p-0.5" role="group" aria-label="View mode">
+        <Button size="xs" variant={viewMode === "2d" ? "default" : "ghost"} onClick={() => setViewMode("2d")} aria-pressed={viewMode === "2d"} title="Plan view: ground-level setbacks">
+          <Square /> 2D
+        </Button>
+        <Button size="xs" variant={viewMode === "3d" ? "default" : "ghost"} onClick={() => setViewMode("3d")} aria-pressed={viewMode === "3d"} title="3D view: envelope, concepts and surrounding buildings">
+          <Box /> 3D
+        </Button>
+      </div>
+      {options.length > 0 && (
+        <div className="flex rounded-md bg-muted p-0.5" role="group" aria-label="Building concept shown">
+          {options.map((d) => (
+            <Button
+              key={d.id}
+              size="xs"
+              variant={designId === d.id ? "default" : "ghost"}
+              onClick={() => setDesignId(d.id)}
+              aria-pressed={designId === d.id}
+              disabled={!d.metrics}
+              title={d.metrics ? d.name : `${d.name}: not feasible on this plot`}
+            >
+              {d.id === "compact" ? "Concept A" : "Concept B"}
+            </Button>
+          ))}
+        </div>
+      )}
+      <Button size="xs" variant="ghost" disabled={!hasPlot} onClick={() => send({ kind: "fit-plot" })} title="Fit the plot in view">
+        <Crosshair /> Fit
+      </Button>
+      <Button size="xs" variant="ghost" onClick={() => send({ kind: "reset-camera" })} title="Reset camera angle and position">
+        <RotateCcw /> Camera
+      </Button>
+    </div>
+  );
+}

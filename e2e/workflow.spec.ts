@@ -1,0 +1,245 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * Third-party services the app calls at runtime. Their failures are handled in
+ * the UI (fallback buildings, search message) and are reported, not hidden, but
+ * they are outside this app's control, so they do not fail the run.
+ */
+const EXTERNAL = /overpass|nominatim|openfreemap|openstreetmap/i;
+
+function watchErrors(page: Page) {
+  const errors: string[] = [];
+  const failed: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error" && !EXTERNAL.test(m.text()) && !EXTERNAL.test(m.location().url ?? "")) errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  page.on("requestfailed", (r) => failed.push(`${r.failure()?.errorText} ${r.url()}`));
+  page.on("response", (r) => {
+    if (r.status() >= 400) failed.push(`${r.status()} ${r.url()}`);
+  });
+  return { errors, ownFailures: () => failed.filter((f) => !EXTERNAL.test(f)), allFailures: failed };
+}
+
+async function open(page: Page) {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Bangkok Plot Feasibility" })).toBeVisible();
+  // The map is ready when its toolbar is mounted.
+  await expect(page.getByRole("toolbar", { name: "Map view" })).toBeVisible({ timeout: 45_000 });
+  // A marker that a full page reload would erase.
+  await page.evaluate(() => ((window as unknown as { __noReload: boolean }).__noReload = true));
+}
+
+const results = (page: Page) => page.getByRole("complementary", { name: "Results" });
+const inputs = (page: Page) => page.getByRole("complementary", { name: "Inputs" });
+const conceptCard = (page: Page, name: RegExp) => results(page).getByRole("button", { name });
+
+test("complete workflow on the production build", async ({ page }, info) => {
+  const watch = watchErrors(page);
+  await open(page);
+
+  // 1–2. Empty state, then the real example site.
+  await expect(page.getByText("No plot yet")).toBeVisible();
+  await page.getByRole("button", { name: "Load example site" }).click();
+  await expect(page.getByText("Soi Ari 4, Phaya Thai (illustrative plot)")).toBeVisible();
+  await expect(inputs(page).getByText(/Zone ย\.9/)).toBeVisible({ timeout: 30_000 });
+  await expect(inputs(page).getByText(/Assumed 8 m right-of-way/)).toBeVisible();
+  await expect(conceptCard(page, /A · Compact tower/)).toBeVisible();
+  await expect(conceptCard(page, /B · Low-rise, wide/)).toBeVisible();
+  await expect(results(page).getByText(/Does A meet the rules\?/)).toBeVisible();
+  await expect(results(page).getByText(/What the rules allow on this/)).toBeVisible();
+  const exampleA = await conceptCard(page, /A · Compact tower/).innerText();
+  expect(exampleA).toMatch(/A 7-storey building/);
+  await page.screenshot({ path: info.outputPath("01-example.png") });
+
+  // 3. Draw an irregular plot on the map (pentagon with a re-entrant corner), inside ย.9 near the example.
+  await inputs(page).getByRole("button", { name: /Redraw/ }).click();
+  const box = (await page.getByRole("main").boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const pts: [number, number][] = [
+    [-100, 65],
+    [80, 70],
+    [95, -15],
+    [15, -10],
+    [-30, -80],
+  ];
+  for (const [dx, dy] of pts) {
+    await page.mouse.click(cx + dx, cy + dy);
+    await page.waitForTimeout(150);
+  }
+  await page.mouse.click(cx + pts[0][0], cy + pts[0][1]);
+  await expect(page.getByRole("banner").getByText(/Custom plot · /)).toBeVisible();
+  await expect(inputs(page).locator("#road-edge option")).toHaveCount(5);
+
+  // 4. Road-facing edge.
+  await inputs(page).locator("#road-edge").selectOption("1");
+  // 5. Road width.
+  await inputs(page).locator("#road-width").fill("12");
+  await expect(conceptCard(page, /A · Compact tower/)).toBeVisible({ timeout: 30_000 });
+  const drawnA = await conceptCard(page, /A · Compact tower/).innerText();
+  expect(drawnA).not.toEqual(exampleA);
+  await inputs(page).locator("#road-width").fill("30");
+  await expect.poll(async () => conceptCard(page, /A · Compact tower/).innerText()).not.toEqual(drawnA);
+
+  // 6. Building type.
+  await inputs(page).locator("#building-type").selectOption("office");
+  await expect(inputs(page).locator("#building-type")).toHaveValue("office");
+  await expect(conceptCard(page, /A · Compact tower/)).toBeVisible();
+  await inputs(page).locator("#building-type").selectOption("condo");
+
+  // 7. Regulations, with sources.
+  await results(page).getByRole("tab", { name: /Rules/ }).click();
+  const firstRule = results(page).getByRole("button", { expanded: false }).filter({ hasText: /Floor Area Ratio|FAR/i }).first();
+  await firstRule.click();
+  await expect(results(page).getByText(/ข้อ 16/).first()).toBeVisible();
+
+  // 8. 3D envelope.
+  await results(page).getByRole("tab", { name: "Space" }).click();
+  await expect(results(page).getByText("Floors in the envelope")).toBeVisible();
+  await page.getByRole("button", { name: "3D" }).click();
+  await page.screenshot({ path: info.outputPath("02-envelope.png") });
+
+  // 9. Switch concepts from the map toolbar.
+  await results(page).getByRole("tab", { name: "Building options" }).click();
+  await page.getByRole("group", { name: "Building concept shown" }).getByRole("button", { name: "Concept B" }).click();
+  await expect(conceptCard(page, /B · Low-rise, wide/)).toHaveAttribute("aria-pressed", "true");
+  await expect(results(page).getByText(/^B · Low-rise, wide: /)).toBeVisible();
+
+  // 10. Inspect a compliance result.
+  const check = results(page).getByRole("region", { name: "To confirm elsewhere" }).locator("li button[aria-expanded]").first();
+  await check.click();
+  await expect(results(page).getByText("How it is measured:").first()).toBeVisible();
+  await page.screenshot({ path: info.outputPath("03-checklist.png") });
+
+  // 11. Reset.
+  await page.getByRole("button", { name: /Reset/ }).first().click();
+  await expect(page.getByText("No plot yet")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Load example site" })).toBeVisible();
+  await expect(inputs(page).locator("#road-width")).toHaveValue("10");
+
+  // No page reload happened at any point.
+  expect(await page.evaluate(() => (window as unknown as { __noReload?: boolean }).__noReload)).toBe(true);
+  info.annotations.push({ type: "external request failures", description: watch.allFailures.filter((f) => EXTERNAL.test(f)).join("\n") || "none" });
+  expect(watch.errors).toEqual([]);
+  expect(watch.ownFailures()).toEqual([]);
+});
+
+test("invalid inputs are explained and never show stale results", async ({ page }) => {
+  const watch = watchErrors(page);
+  await open(page);
+  await page.getByRole("button", { name: "Load example site" }).click();
+  await expect(conceptCard(page, /A · Compact tower/)).toBeVisible({ timeout: 30_000 });
+
+  for (const bad of ["0", "-5", "1000000"]) {
+    await inputs(page).locator("#road-width").fill(bad);
+    await expect(inputs(page).locator("#road-width-error")).toBeVisible();
+    await expect(conceptCard(page, /A · Compact tower/)).toHaveCount(0);
+    await expect(results(page).getByText(/No design can be generated/)).toBeVisible();
+  }
+  await inputs(page).locator("#road-width").fill("");
+  await expect(inputs(page).locator("#road-width-error")).toContainText("Enter the road");
+
+  await inputs(page).locator("#road-width").fill("8");
+  await expect(conceptCard(page, /A · Compact tower/)).toBeVisible();
+
+  // Floor height out of range.
+  await results(page).getByRole("tab", { name: "Space" }).click();
+  await results(page).locator("#floor-height").fill("50");
+  await expect(results(page).getByText(/Enter a floor-to-floor height between/)).toBeVisible();
+  await results(page).getByRole("tab", { name: "Building options" }).click();
+  await expect(results(page).getByText(/Floor-to-floor height must be between/)).toBeVisible();
+
+  expect(watch.errors).toEqual([]);
+});
+
+test("rapid switching does not crash or leave stale state", async ({ page }) => {
+  const watch = watchErrors(page);
+  await open(page);
+  await page.getByRole("button", { name: "Load example site" }).click();
+  await expect(conceptCard(page, /A · Compact tower/)).toBeVisible({ timeout: 30_000 });
+  const concepts = page.getByRole("group", { name: "Building concept shown" });
+  for (let i = 0; i < 15; i++) {
+    await page.getByRole("button", { name: i % 2 ? "2D" : "3D" }).click();
+    await concepts.getByRole("button", { name: i % 2 ? "Concept A" : "Concept B" }).click();
+  }
+  // Rapid road-width typing: the final value wins.
+  const w = inputs(page).locator("#road-width");
+  for (const v of ["9", "10", "11", "12", "13", "8"]) await w.fill(v);
+  await expect(conceptCard(page, /A · Compact tower/)).toContainText("A 7-storey building");
+  // Repeated draw / clear / example.
+  for (let i = 0; i < 4; i++) {
+    await inputs(page).getByRole("button", { name: /Clear/ }).click();
+    await inputs(page).getByRole("button", { name: /Example/ }).click();
+  }
+  await expect(conceptCard(page, /A · Compact tower/)).toBeVisible();
+  expect(watch.errors).toEqual([]);
+});
+
+for (const [w, h] of [
+  [1280, 720],
+  [1366, 768],
+  [1440, 900],
+  [1920, 1080],
+] as const) {
+  test(`layout at ${w}×${h}: panels do not overlap and the map keeps its space`, async ({ page }, info) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    await page.getByRole("button", { name: "Load example site" }).click();
+    await expect(conceptCard(page, /A · Compact tower/)).toBeVisible({ timeout: 30_000 });
+    const left = (await inputs(page).boundingBox())!;
+    const map = (await page.getByRole("main").boundingBox())!;
+    const right = (await results(page).boundingBox())!;
+    expect(left.x + left.width).toBeLessThanOrEqual(map.x + 1);
+    expect(map.x + map.width).toBeLessThanOrEqual(right.x + 1);
+    expect(right.x + right.width).toBeLessThanOrEqual(w + 1);
+    expect(map.width).toBeGreaterThanOrEqual(w * 0.4);
+    expect(map.height).toBeGreaterThanOrEqual(h - 60);
+    // The page itself does not scroll; each column scrolls on its own.
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
+    // Floating map panels stay inside the map.
+    const toolbar = (await page.getByRole("toolbar", { name: "Map view" }).boundingBox())!;
+    expect(toolbar.x + toolbar.width).toBeLessThanOrEqual(map.x + map.width);
+    await page.screenshot({ path: info.outputPath(`layout-${w}x${h}.png`) });
+  });
+}
+
+test("both side panels collapse to rails and reopen, and the map takes the space", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Load example site" }).click();
+  await expect(conceptCard(page, /A · Compact tower/)).toBeVisible({ timeout: 30_000 });
+  const mapWidth = async () => (await page.getByRole("main").boundingBox())!.width;
+  const before = await mapWidth();
+  await page.getByRole("button", { name: "Hide inputs panel" }).first().click();
+  await page.getByRole("button", { name: "Hide results panel" }).first().click();
+  await expect(page.getByRole("button", { name: "Show inputs panel" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show results panel" })).toBeVisible();
+  await expect.poll(mapWidth).toBeGreaterThan(before + 500);
+  // The map canvas follows its container.
+  await expect.poll(async () => (await page.locator("canvas.maplibregl-canvas").boundingBox())!.width).toBeGreaterThan(before + 500);
+  await page.getByRole("button", { name: "Show inputs panel" }).click();
+  await page.getByRole("button", { name: "Show results panel" }).click();
+  await expect(inputs(page).locator("#road-width")).toBeVisible();
+  await expect(conceptCard(page, /A · Compact tower/)).toBeVisible();
+  await expect.poll(mapWidth).toBeLessThan(before + 2);
+});
+
+test("narrow screen fallback stacks the map above the panels", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1000 });
+  await open(page);
+  const map = (await page.getByRole("main").boundingBox())!;
+  const left = (await inputs(page).boundingBox())!;
+  expect(left.y).toBeGreaterThanOrEqual(map.y + map.height - 1);
+  expect(map.width).toBeGreaterThan(800);
+});
+
+test("keyboard: help dialog opens, traps focus and closes with Escape", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "How to use this tool" }).focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "How to use Bangkok Plot Feasibility" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(/Floor Area Ratio/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});

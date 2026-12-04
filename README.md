@@ -1,36 +1,85 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Bangkok Plot Feasibility
 
-## Getting Started
+A browser tool for Bangkok zone **ย.9** (high-density residential). You draw a plot of any shape on a real map, pick the edge that faces the road,
+enter the road's right-of-way and choose a building type. The tool then shows:
+- the rules that apply, with legal sources;
+- the building space they allow;
+- two generated building concepts in 3D among the real surrounding buildings, each with an independent pass/fail checklist.
 
-First, run the development server:
+Everything updates as you edit. Press **Load example site** for a real plot in ย.9.
+
+**Supported:**
+- any simple plot outline in ย.9;
+- condominiums (offices and hotels in part);
+- FAR, OSR, permeable area, road and boundary setbacks, the sky plane, building classes and high-rise access.
+
+**Not supported** (listed in the app as "not modelled"):
+- parking and EIA;
+- FAR bonuses;
+- area-specific height ordinances and aviation limits;
+- corner plots with two road frontages;
+- more than one building per plot.
+
+- **Research and sources:** [docs/regulations.md](docs/regulations.md)
+- **Assumptions, conflicts and open questions:** [docs/assumptions.md](docs/assumptions.md)
+- **Architecture (3D, coordinates, envelope, floors):** [docs/architecture.md](docs/architecture.md)
+- **Building concepts and compliance (generation, checks, adjustment):** [docs/designs.md](docs/designs.md)
+- **Testing, issues found and performance measurements:** [docs/testing.md](docs/testing.md)
+- **Assignment requirements and their status:** [docs/assignment-checklist.md](docs/assignment-checklist.md)
+
+## Run
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
+pnpm dev          # http://localhost:3000
+pnpm test         # unit, integration and reference tests (Vitest)
+pnpm typecheck && pnpm lint && pnpm build
+pnpm test:e2e     # Playwright on the production build (after `pnpm build`; uses installed Chrome)
+pnpm start        # serve the production build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Requires Node 20+ and pnpm. No accounts, API keys or environment variables are needed.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+**External services** (all public and free, called from the browser):
+- OpenFreeMap: basemap tiles.
+- Overpass: surrounding buildings. It is fetched only after the map moves 150 m or more, at zoom 15 or above.
+- Nominatim: search, only when the user submits a search.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+If one of them fails, the app says so and carries on. It never substitutes invented data.
 
-## Learn More
+## Structure
 
-To learn more about Next.js, take a look at the following resources:
+```
+app/                         Next.js app router entry
+components/layout/           Header, three-column shell, help dialog, error boundary
+components/planner/          Input, rule, concept and envelope panels; glossary tooltips
+components/ui/               shadcn/ui primitives
+data/regulations/            Zod schema and typed Bangkok rules (sources, building control, zones/y9)
+features/regulations/engine/ Deterministic rule engine (no React): evaluateSite
+features/envelope/           Per-edge setbacks, stepped 3D envelope, floor slicing (Clipper2, local metres)
+features/designs/            Procedural building concepts (compact tower, low-rise wide) and the adjuster
+features/compliance/         Independent compliance checker for a finished building
+features/viewer/             Three.js custom layer, envelope and design scenes
+features/plot/               Measurements, validation, example site
+features/zoning/             Zone index and plot-to-zone matching
+features/site-context/       Stations, OSM context buildings, geocoding
+features/map/                MapLibre + Terra Draw map
+features/planner/            Derivation pipeline shared through React context; input limits
+features/reference/          Hand-computed and independently referenced test cases
+e2e/                         Playwright end-to-end tests
+store/                       Zustand store (raw inputs only)
+scripts/data/                Reproducible fetchers for the zoning and station snapshots
+public/data/                 Zoning (2013 plan) and station snapshots
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Data refresh
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+node scripts/data/fetch-zoning.mjs     # official BMA service, else the pinned extraction
+node scripts/data/fetch-stations.mjs   # OSM rail stations via Overpass
+```
 
-## Deploy on Vercel
+## Limits
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+This is a feasibility aid, not legal advice or a permit. Only ย.9 is evaluated. FAR bonuses, parking, EIA, area-specific ordinances and
+aviation zones are listed but not computed, so a concept can at best reach "no failures, but cannot confirm". See the docs above.
