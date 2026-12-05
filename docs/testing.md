@@ -22,8 +22,8 @@ To use Playwright's own Chromium instead, run `pnpm exec playwright install chro
 |---|---|
 | TypeScript | 0 errors |
 | ESLint | 0 problems |
-| Vitest | **147 passed** in 16 files |
-| Playwright | **12 passed** |
+| Vitest | **155 passed** in 17 files |
+| Playwright | **13 passed** |
 | `pnpm build` | succeeds; `/` prerendered as static |
 | `pnpm audit --prod` | no known vulnerabilities |
 
@@ -64,7 +64,7 @@ The expected values come from the legal text worked by hand, or from an independ
 - **Designs** (`generate.test.ts`): six plot shapes × three road widths, determinism, floor-height regeneration, split envelope, tiny plot, narrow road, outside zone, hotel. Every design is checked for floor areas summing to GFA, floors inside the envelope, metrics matching geometry and bounded adjustment.
 - **Pipeline** (`pipeline.test.ts`, `derive.test.ts`): the shipped zoning and station data place both plots in ย.9. The example (Ekkamai, 4,504 m², 20 m road) allows a high-rise; its compact concept is over 80 m and its wide concept under 23 m, with no failing check. The small Soi Ari plot (8 m soi) is kept as a fixture for the low-rise case.
 
-### End-to-end (`e2e/workflow.spec.ts`, 12 tests, production build)
+### End-to-end (`e2e/workflow.spec.ts`, 13 tests, production build)
 
 | Test | What it does | Result |
 |---|---|---|
@@ -75,6 +75,7 @@ The expected values come from the legal text worked by hand, or from an independ
 | Collapsible panels | Hide both side panels: they shrink to rails, and the map and its canvas widen by more than 500 px. Reopen both: the inputs and results come back. | Pass |
 | 360° view | Eight 45° turns return to the starting bearing (read from the compass); Orbit turns the view; clicking the map stops it. | Pass |
 | Envelope opacity | With a building option shown, the envelope starts at 0.06; slider values 0.6, 0.3, 1 and 0.2 are each read back from the 3D material, and the choice survives switching concepts. | Pass |
+| Overpass outage | Every Overpass request is answered 502. Load the example: the legend shows "OSM snapshot stored with the app" with more than 100 buildings counted by height source, no "unavailable" message, no Overpass request at all, and no errors. | Pass |
 | Narrow screen (820 px) | The map stacks above the panels. | Pass |
 | Keyboard | The help dialog opens with Enter and closes with Escape. | Pass |
 
@@ -101,6 +102,7 @@ this app. The app handles their failure: fallback buildings with a label, a tile
 | 17 | The envelope opacity slider did nothing while a building option was shown: the faint mode capped opacity at 0.05 (the slider's minimum), and it was on whenever designs existed because it tested a design id that is never empty. | Medium (control without effect) | Fixed: the slider always sets the drawn opacity; the faint mode only sets a low starting value and a paler colour; "shown" now means the selected design has floors and its layer is on. E2E reads the material's opacity. |
 | 16 | When Overpass accepted the request but never answered, the legend stayed at "Loading…" and no surrounding buildings were drawn at all. An empty Overpass result also hid the fallback buildings. | Medium (missing context) | Fixed: basemap buildings show until OSM buildings arrive; each Overpass server gets 12 s; an empty result counts as a failure and the next server is tried. Unit tests with a mocked `fetch`. |
 | 15 | Even without the stacked caps, a solid indigo envelope around a tall concept hid the building. | Medium (visual) | Fixed: while a concept is shown, the envelope is drawn as a faint outline (faces at 5 % opacity, pale colour); the opacity slider applies in full when the concept layer is off. |
+| 18 | overpass-api.de answered 502 and overpass.kumi.systems answered 200 with an HTML database error, so the 3D surroundings never loaded and the legend said "unavailable (… responded 200)". | High (real site missing) | Fixed: a stored OSM snapshot serves every view in and around ย.9 with no Overpass request; live Overpass (three instances, adaptive order, 12 s each) only outside it; the error text names an error page as such. Unit tests for decoding, tile selection, fallbacks and endpoint order; an E2E test with every Overpass request answered 502. |
 | 14 | The 3D allowed space drew a translucent cap on each of its ~100 one-metre sky-plane slices; on a tall envelope they stacked into an opaque haze that hid the building. | Medium (visual) | Fixed: only the walls and the top cap are drawn. |
 
 ## Performance (measured)
@@ -128,7 +130,8 @@ The numbers did not justify a web worker or caching per-design geometry.
 ## Remaining known problems
 
 - Map readiness depends on the public tile service; on a slow network the map takes several seconds, while the panels are usable at once.
-- Overpass (surrounding buildings) is rate-limited and sometimes unreachable; the fallback basemap buildings have no recorded height source.
+- Outside the ย.9 snapshot, surrounding buildings depend on the public Overpass servers, which are often unreachable; the fallback basemap buildings have no recorded height source.
+- Most buildings in OSM around the example have no height or levels tag, so they are drawn at the nominal 6 m (labelled in the legend).
 - The displayed envelope steps at 9 m only; the ข้อ 54 storey rule is applied by the generator and the checker (A-17).
 - Mobile phones get a stacked layout but are not a target.
 - Drawing a plot uses the map; there is no keyboard-only way to draw (coordinates can be searched, and the example loads by keyboard).

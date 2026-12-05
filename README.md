@@ -43,7 +43,8 @@ Requires Node 20+ and pnpm. No accounts, API keys or environment variables are n
 
 **External services** (all public and free, called from the browser):
 - OpenFreeMap: basemap tiles.
-- Overpass: surrounding buildings. It is fetched only after the map moves 150 m or more, at zoom 15 or above.
+- Overpass: surrounding buildings, only for views outside ย.9. Inside it they come from an OSM snapshot stored with the app
+  (`public/data/osm-buildings/`), because the public Overpass servers are often down.
 - Nominatim: search, only when the user submits a search.
 
 If one of them fails, the app says so and carries on. It never substitutes invented data.
@@ -78,6 +79,7 @@ public/data/                 Zoning (2013 plan) and station snapshots
 ```bash
 node scripts/data/fetch-zoning.mjs     # official BMA service, else the pinned extraction
 node scripts/data/fetch-stations.mjs   # OSM rail stations via Overpass
+node scripts/data/fetch-context-buildings.mjs   # OSM buildings around ย.9 (resumable; tiles of 0.01°)
 ```
 
 ## Limits

@@ -101,8 +101,10 @@ works it out at full FAR.
 ## 5. Map and data
 
 - **Basemap**: OpenFreeMap Positron vector tiles (OpenMapTiles schema, © OpenStreetMap contributors). Attribution is shown on the map.
-- **Surrounding buildings**: fetched live from OpenStreetMap via Overpass within 350 m. Each building is coloured by height source: recorded
-  `height`, estimated from `building:levels` × 3 m, or no data (6 m). If Overpass fails, the basemap's extrusions are shown and labelled as unverified.
+- **Surrounding buildings**: OpenStreetMap buildings within 350 m (ODbL), from a snapshot stored with the app for every area within ~550 m of
+  ย.9 (`public/data/osm-buildings/`, produced by `scripts/data/fetch-context-buildings.mjs`), and live from Overpass elsewhere. Each building
+  is coloured by height source: recorded `height`, estimated from `building:levels` × 3 m, or no data (6 m). If neither source is available,
+  the basemap's extrusions are shown and labelled as unverified.
 - **Stations**: OSM `railway=station` within Bangkok (214 points; ODbL). Snapshot in `public/data/bkk-rail-stations.geojson`,
   produced by `scripts/data/fetch-stations.mjs`.
 - **Zoning**: `public/data/bkk-zoning-2556.geojson`, produced by `scripts/data/fetch-zoning.mjs`. It tries the official service first, then

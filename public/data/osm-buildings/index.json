@@ -1,0 +1,27 @@
+{
+ "v": 1,
+ "source": "OpenStreetMap via the Overpass API (way[building])",
+ "licence": "ODbL 1.0 — © OpenStreetMap contributors",
+ "coverage": "Every tile within ~550 m of a ย.9 area of the 2013 Bangkok Comprehensive Plan",
+ "tileDeg": 0.01,
+ "coordQuantumDeg": 0.000001,
+ "osmBase": "2026-12-05T05:26:21Z",
+ "retrievedAt": "2026-12-05T05:28:14.552Z",
+ "buildings": 10137,
+ "tiles": [
+  "10044_1371",
+  "10044_1372",
+  "10045_1370",
+  "10045_1371",
+  "10045_1372",
+  "10045_1373",
+  "10045_1374",
+  "10045_1375",
+  "10058_1372",
+  "10058_1373",
+  "10058_1374",
+  "10059_1372",
+  "10059_1373",
+  "10059_1374"
+ ]
+}

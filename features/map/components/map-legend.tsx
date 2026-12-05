@@ -1,6 +1,7 @@
 "use client";
 
 import { RULE_LABELS } from "@/features/regulations/engine/labels";
+import type { ContextSource } from "@/features/site-context/lib/building-snapshot";
 import { DEFAULT_HEIGHT_M, LEVEL_HEIGHT_M } from "@/features/site-context/lib/context-buildings";
 import { DESIGN_COLOURS } from "@/features/viewer/lib/design-scene";
 import { MASSING_COLOURS } from "@/features/viewer/lib/massing-scene";
@@ -11,7 +12,7 @@ const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 export type ContextStatus =
   | { state: "idle" }
   | { state: "loading" }
-  | { state: "ready"; counts: { recorded: number; levels: number; default: number } }
+  | { state: "ready"; counts: { recorded: number; levels: number; default: number }; source: ContextSource }
   | { state: "error"; message: string };
 
 function Swatch({ colour, label }: { colour: string; label: string }) {
@@ -63,6 +64,11 @@ export function MapLegend({ context }: { context: ContextStatus }) {
             <Swatch colour={rampSwatch(HEIGHT_SOURCE_RAMPS.levels)} label={`Estimated: levels × ${LEVEL_HEIGHT_M} m (${context.counts.levels})`} />
             <Swatch colour={HEIGHT_SOURCE_RAMPS.default.low} label={`No height data, drawn at ${DEFAULT_HEIGHT_M} m (${context.counts.default})`} />
             <Swatch colour="#64748b" label="Existing building on the plot (outline only)" />
+            <p className="text-muted-foreground" data-testid="context-source">
+              {context.source.kind === "snapshot"
+                ? `OSM snapshot stored with the app${context.source.osmBase ? ` (data of ${context.source.osmBase.slice(0, 10)})` : ""}.`
+                : `Live from OSM (${context.source.host}).`}
+            </p>
           </>
         ) : context.state === "loading" ? (
           <p className="text-muted-foreground">Loading OSM buildings… Showing basemap heights meanwhile, which do not say whether they are measured or estimated.</p>

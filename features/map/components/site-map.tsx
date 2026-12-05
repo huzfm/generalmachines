@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import { TerraDraw, TerraDrawPolygonMode, TerraDrawSelectMode, ValidateNotSelfIntersecting } from "terra-draw";
 import { TerraDrawMapLibreGLAdapter } from "terra-draw-maplibre-gl-adapter";
 import { usePlanner } from "@/features/planner/planner-context";
-import { fetchContextBuildings, type ContextBuildings } from "@/features/site-context/lib/context-buildings";
+import { loadContextBuildings } from "@/features/site-context/lib/building-snapshot";
+import type { ContextBuildings } from "@/features/site-context/lib/context-buildings";
 import { distanceToPolygon } from "@/features/site-context/lib/stations";
 import { DesignScene } from "@/features/viewer/lib/design-scene";
 import { MassingScene } from "@/features/viewer/lib/massing-scene";
@@ -342,13 +343,13 @@ export default function SiteMap() {
       setContextStatus({ state: "loading" });
       // Until OSM buildings arrive, show the basemap's own buildings rather than an empty city.
       if (!contextLoadedRef.current) setVisible(map, [FALLBACK_BUILDINGS_LAYER_ID], true);
-      fetchContextBuildings(center, CONTEXT_RADIUS_M, ctrl.signal).then(
-        (fc: ContextBuildings) => {
+      loadContextBuildings(center, CONTEXT_RADIUS_M, ctrl.signal).then(
+        ({ fc, source }) => {
           setContextFc(fc);
           contextLoadedRef.current = true;
           const counts = { recorded: 0, levels: 0, default: 0 };
           for (const f of fc.features) counts[f.properties.heightSource]++;
-          setContextStatus({ state: "ready", counts });
+          setContextStatus({ state: "ready", counts, source });
           setVisible(map, [FALLBACK_BUILDINGS_LAYER_ID], false);
         },
         (err: Error) => {

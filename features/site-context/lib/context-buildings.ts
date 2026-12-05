@@ -29,7 +29,22 @@ export interface ContextBuildings {
   }[];
 }
 
-const ENDPOINTS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+/**
+ * Public Overpass instances, tried in turn. overpass.kumi.systems and overpass.private.coffee share one
+ * pool of workers (some have been seen answering 200 with an HTML "no such file" database error), and
+ * overpass-api.de often answers 502/406 when overloaded. The order adapts: the last instance that worked
+ * goes first, one that failed goes last.
+ */
+export const OVERPASS_ENDPOINTS = [
+  "https://overpass.private.coffee/api/interpreter",
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+] as const;
+let endpointOrder: string[] = [...OVERPASS_ENDPOINTS];
+const promote = (url: string) => (endpointOrder = [url, ...endpointOrder.filter((u) => u !== url)]);
+const demote = (url: string) => (endpointOrder = [...endpointOrder.filter((u) => u !== url), url]);
+/** For tests: restore the default order. */
+export const resetEndpointOrder = () => (endpointOrder = [...OVERPASS_ENDPOINTS]);
 
 const parseMetres = (v: string | undefined): number | null => {
   if (!v) return null;
@@ -37,7 +52,7 @@ const parseMetres = (v: string | undefined): number | null => {
   return Number.isFinite(n) && n > 0 && n < 1000 ? n : null;
 };
 
-interface OverpassWay {
+export interface OverpassWay {
   type: "way";
   id: number;
   tags?: Record<string, string>;
@@ -66,14 +81,18 @@ export function parseBuildings(elements: OverpassWay[]): ContextBuildings {
 /** Give up on one Overpass instance after this long and try the next (it can accept a request and never answer). */
 export const ENDPOINT_TIMEOUT_MS = 12_000;
 
+let lastHost = "";
+/** Host of the Overpass instance that answered the last successful live request. */
+export const lastOverpassHost = () => lastHost;
+
 /**
- * Fetch buildings within `radiusM` of `center`. Tries a second Overpass instance when the first is busy,
+ * Fetch buildings within `radiusM` of `center`. Tries the next Overpass instance when the first is busy,
  * slow, or answers with no buildings (an overloaded server can return an empty result with only a remark).
  */
 export async function fetchContextBuildings(center: LngLat, radiusM: number, signal: AbortSignal): Promise<ContextBuildings> {
   const q = `[out:json][timeout:25];way["building"](around:${Math.round(radiusM)},${center[1].toFixed(6)},${center[0].toFixed(6)});out tags geom;`;
   let lastError: unknown = null;
-  for (const url of ENDPOINTS) {
+  for (const url of [...endpointOrder]) {
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(new DOMException("timeout", "TimeoutError")), ENDPOINT_TIMEOUT_MS);
     try {
@@ -84,18 +103,25 @@ export async function fetchContextBuildings(center: LngLat, radiusM: number, sig
         signal: AbortSignal.any([signal, timeout.signal]),
       });
       if (!res.ok || !res.headers.get("content-type")?.includes("json")) {
-        lastError = new Error(`${new URL(url).host} responded ${res.status}`);
+        lastError = new Error(
+          res.ok ? `${new URL(url).host} answered with an error page instead of data` : `${new URL(url).host} responded ${res.status}`,
+        );
+        demote(url);
         continue;
       }
       const json = (await res.json()) as { elements?: OverpassWay[]; remark?: string };
       const fc = parseBuildings(json.elements ?? []);
       if (!fc.features.length) {
         lastError = new Error(json.remark ? `${new URL(url).host}: ${json.remark.slice(0, 80)}` : `${new URL(url).host} returned no buildings`);
+        demote(url);
         continue;
       }
+      promote(url);
+      lastHost = new URL(url).host;
       return fc;
     } catch (err) {
       if (signal.aborted) throw err;
+      demote(url);
       lastError = timeout.signal.aborted ? new Error(`${new URL(url).host} did not answer in ${ENDPOINT_TIMEOUT_MS / 1000} s`) : err;
     } finally {
       clearTimeout(timer);

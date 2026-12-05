@@ -275,6 +275,31 @@ test("the envelope opacity slider changes the drawn envelope, with or without a 
   await expect.poll(drawn).toBeCloseTo(0.2, 2);
 });
 
+test("surrounding buildings come from the stored OSM snapshot, even with every Overpass server down", async ({ page }) => {
+  const watch = watchErrors(page);
+  const overpass: string[] = [];
+  // Simulate the outage: every Overpass instance answers 502.
+  await page.route(/overpass/i, (route) => {
+    overpass.push(route.request().url());
+    return route.fulfill({ status: 502, body: "Bad Gateway" });
+  });
+  await open(page);
+  await page.getByRole("button", { name: "Load example site" }).click();
+  await expect(results(page).getByText(/Does A meet the rules\?/)).toBeVisible({ timeout: 30_000 });
+  await page.getByText("Legend").click();
+  const source = page.getByTestId("context-source");
+  await expect(source).toHaveText(/OSM snapshot stored with the app/, { timeout: 20_000 });
+  // Real OSM buildings with their height sources, not the unlabelled basemap fallback.
+  const text = await page.getByRole("main").innerText();
+  const counts = [/Recorded height \((\d+)\)/, /levels × 3 m \((\d+)\)/, /No height data, drawn at 6 m \((\d+)\)/].map((r) => Number(r.exec(text)?.[1] ?? NaN));
+  expect(counts.reduce((a, b) => a + b, 0)).toBeGreaterThan(100);
+  await expect(page.getByText(/OSM building data unavailable/)).toHaveCount(0);
+  // The example lies inside the snapshot: Overpass is never asked, so its outage cannot show.
+  expect(overpass).toEqual([]);
+  expect(watch.errors).toEqual([]);
+  expect(watch.ownFailures()).toEqual([]);
+});
+
 test("narrow screen fallback stacks the map above the panels", async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1000 });
   await open(page);

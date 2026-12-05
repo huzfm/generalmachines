@@ -51,15 +51,27 @@ Sidebar panels · metrics panel · map overlays (MapLibre) · massing (Three.js)
 
 ## Surrounding buildings and roads
 
-- **Footprints.** OpenStreetMap buildings within 350 m of the view centre, via Overpass. They are refetched only after
-  the view moves 150 m, never on a plot edit. Footprints are drawn exactly as mapped, and nothing is invented.
+- **Footprints.** OpenStreetMap buildings within 350 m of the view centre. They are reloaded only after the view moves
+  150 m, never on a plot edit. Footprints are drawn as mapped (vertices to 1e-6°, about 0.1 m), and nothing is invented.
+- **Where they come from.** The public Overpass servers are often down (502 from overpass-api.de; 200 with an HTML
+  database error from some workers behind overpass.kumi.systems and overpass.private.coffee), so the app does not
+  depend on them in the supported zone:
+  1. **Stored snapshot** (`public/data/osm-buildings/`, built by `scripts/data/fetch-context-buildings.mjs`): every OSM
+     building in 0.01° tiles within ~550 m of any ย.9 area, with the raw `height`, `building:levels`, `min_height` and
+     `name` tags. The app loads only the 1–4 tiles a 350 m circle touches (gzipped, tens of kB each), removes
+     duplicates across tile edges, and parses them with the same code as a live answer. The legend says "OSM snapshot
+     stored with the app" and its OSM date.
+  2. **Live Overpass**, only where the snapshot does not reach (a view outside ย.9): three instances with 12 s each;
+     the last one that worked is tried first and one that failed goes last; an HTML error page, an empty result or a
+     remark counts as a failure. The legend names the instance that answered.
+  3. **Basemap buildings** (below) if both fail.
 - **Heights,** in order of preference, each shown in its own neutral grey with counts in the legend:
   1. a recorded `height` tag;
   2. `building:levels` × 3 m (estimated);
   3. 6 m when nothing is recorded, so the footprint stays visible.
 - **Buildings on the plot.** Existing buildings whose centre lies inside the plot are drawn as dashed outlines, not
   volumes, so the proposal reads clearly. They are not removed from the data.
-- **Fallback.** If Overpass fails, the basemap's own building extrusions are shown. Their heights mix recorded and
+- **Fallback.** If neither the snapshot nor Overpass can serve the view, the basemap's own building extrusions are shown. Their heights mix recorded and
   estimated values, and the legend says so.
 - **Roads** come from the basemap (OpenFreeMap / OpenMapTiles). Attribution: OpenFreeMap, OpenMapTiles and OpenStreetMap
   (from the basemap), plus the zoning plan and OSM (ours).
@@ -126,8 +138,8 @@ So no Web Worker is used. Other measures:
 - The 3D envelope covers the selected regime only. Switching regime recomputes it.
 - Area-specific ordinances, aviation height limits, parking and EIA are not modelled. FAR bonuses are not applied.
   Results are feasibility estimates, not a compliance determination.
-- Headless browser tests could not reach Overpass from the test machine, so the Overpass path was checked by unit
-  tests and the fallback path in the browser.
+- The snapshot is as current as its OSM date; re-run the script to refresh it. Live Overpass is checked by unit tests
+  with a mocked `fetch`; an E2E test answers every Overpass request with 502 and checks the snapshot buildings load.
 
 ## Building concepts
 
