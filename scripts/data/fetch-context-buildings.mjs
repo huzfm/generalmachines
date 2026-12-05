@@ -8,8 +8,8 @@
 // BUFFER_DEG of any ย.9 area (more than the 350 m context radius), so a plot
 // anywhere in ย.9 has all its surroundings in the snapshot.
 //
-// Each tile keeps the mapped footprint (vertices rounded to 1e-6°, about 0.1 m)
-// and the raw OSM tags the app reads (height, building:levels, min_height, name),
+// Each tile keeps the mapped geometry (vertices rounded to 1e-6°, about 0.1 m) and the
+// raw OSM tags the app reads (heights, levels, roof shape, colours, materials, names),
 // so the app parses snapshot and live data with the same code.
 //
 // Usage: node scripts/data/fetch-context-buildings.mjs [--force] [--reverse] [--only=10058_1373,10059_1373]
@@ -117,43 +117,83 @@ const encode = (geometry, x0, y0) => {
   return out;
 };
 
+/** OSM tags the app reads (Simple 3D Buildings, materials, names, trees). Everything else is dropped. */
+const KEEP = [
+  "building", "building:part", "height", "min_height", "building:levels", "building:min_level",
+  "roof:shape", "roof:height", "roof:levels", "roof:colour", "roof:material", "roof:direction", "roof:orientation",
+  "building:colour", "building:material", "name", "name:en", "natural", "diameter_crown", "leaf_type",
+];
+const keep = (t = {}) => {
+  const o = {};
+  for (const k of KEEP) if (t[k] !== undefined) o[k] = t[k];
+  return o;
+};
+
+/** Tile format v2: closed ways, multipolygon relations (members kept as lines, stitched by the app) and mapped trees. */
+const TILE_QUERY = (bbox) => `[out:json][timeout:180];
+(
+  way["building"](${bbox});
+  way["building:part"](${bbox});
+  relation["type"="multipolygon"]["building"](${bbox});
+  relation["type"="multipolygon"]["building:part"](${bbox});
+  node["natural"="tree"](${bbox});
+);
+out tags geom;`;
+
 await mkdir(OUT, { recursive: true });
 let osmBase = null;
+const isV2 = async (file) => {
+  try {
+    return JSON.parse(await readFile(file, "utf8")).v === 2;
+  } catch {
+    return false;
+  }
+};
 for (const [i, key] of keys.entries()) {
   const file = new URL(`${key}.json`, OUT);
-  if (!force && existsSync(file)) continue;
+  if (!force && existsSync(file) && (await isV2(file))) continue;
   const [tx, ty] = key.split("_").map(Number);
   const [w, s] = [tx * TILE_DEG, ty * TILE_DEG];
   const bbox = [s, w, s + TILE_DEG, w + TILE_DEG].map((v) => v.toFixed(4)).join(",");
-  const json = await overpass(`[out:json][timeout:120];way["building"](${bbox});out tags geom;`);
+  const json = await overpass(TILE_QUERY(bbox));
   osmBase = json.osm3s?.timestamp_osm_base ?? osmBase;
-  const b = [];
+  const ways = [];
+  const rels = [];
+  const trees = [];
   for (const el of json.elements) {
-    if (el.type !== "way" || !el.geometry || el.geometry.length < 4) continue;
-    const t = el.tags ?? {};
-    b.push([el.id, t.height ?? null, t["building:levels"] ?? null, t.min_height ?? null, t.name ?? null, encode(el.geometry, w, s)]);
+    if (el.type === "way" && el.geometry?.length >= 4) ways.push([el.id, keep(el.tags), encode(el.geometry, w, s)]);
+    else if (el.type === "relation" && el.members?.length) {
+      const members = el.members
+        .filter((m) => m.type === "way" && m.geometry?.length >= 2 && (m.role === "outer" || m.role === "inner" || m.role === ""))
+        .map((m) => [m.role === "inner" ? "i" : "o", encode(m.geometry, w, s)]);
+      if (members.length) rels.push([el.id, keep(el.tags), members]);
+    } else if (el.type === "node" && el.tags?.natural === "tree")
+      trees.push([el.id, keep(el.tags), Math.round((el.lon - w) * Q), Math.round((el.lat - s) * Q)]);
   }
-  await writeFile(file, JSON.stringify({ v: 1, origin: [w, s], osmBase: json.osm3s?.timestamp_osm_base ?? null, b }));
-  console.log(`[${i + 1}/${keys.length}] ${key}: ${b.length} buildings`);
+  await writeFile(file, JSON.stringify({ v: 2, origin: [w, s], osmBase: json.osm3s?.timestamp_osm_base ?? null, w: ways, r: rels, n: trees }));
+  console.log(`[${i + 1}/${keys.length}] ${key}: ${ways.length} ways, ${rels.length} relations, ${trees.length} trees`);
   await new Promise((r) => setTimeout(r, 1500)); // be gentle with the public servers
 }
 
 // The index lists every tile present, so the app knows where the snapshot is complete.
-const present = (await readdir(OUT)).filter((f) => /^-?\d+_-?\d+\.json$/.test(f)).map((f) => f.replace(".json", ""));
+const all = (await readdir(OUT)).filter((f) => /^-?\d+_-?\d+\.json$/.test(f)).map((f) => f.replace(".json", ""));
+const present = [];
+for (const k of all) if (await isV2(new URL(`${k}.json`, OUT))) present.push(k);
 const missing = keys.filter((k) => !present.includes(k));
 let count = 0;
 const bases = new Set();
 for (const k of present) {
   const t = JSON.parse(await readFile(new URL(`${k}.json`, OUT), "utf8"));
-  count += t.b.length;
+  if (t.v !== 2) continue;
+  count += t.w.length + t.r.length;
   if (t.osmBase) bases.add(t.osmBase);
 }
 await writeFile(
   new URL("index.json", OUT),
   JSON.stringify(
     {
-      v: 1,
-      source: "OpenStreetMap via the Overpass API (way[building])",
+      v: 2,
+      source: "OpenStreetMap via the Overpass API: building and building:part ways, building multipolygons, natural=tree nodes",
       licence: "ODbL 1.0 — © OpenStreetMap contributors",
       coverage: "Every tile within ~550 m of a ย.9 area of the 2013 Bangkok Comprehensive Plan",
       tileDeg: TILE_DEG,

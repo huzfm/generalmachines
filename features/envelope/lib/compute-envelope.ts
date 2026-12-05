@@ -33,6 +33,13 @@ function subtract(plot: Ring2, keep: Polygon2[]): Polygon2[] {
   return groupPolygons(res.map((p) => p.map(({ x, y }) => ({ x, y }))).filter((r) => area(r) > 1e-3));
 }
 
+/** `polys` minus `holes` (both may be several pieces). */
+export function minus(polys: Polygon2[], holes: Polygon2[]): Polygon2[] {
+  if (!polys.length || !holes.length) return polys;
+  const res = differenceD(toPaths(polys), toPaths(holes), FillRule.NonZero, 3);
+  return groupPolygons(res.map((p) => p.map(({ x, y }) => ({ x, y }))).filter((r) => area(r) > 1e-3));
+}
+
 /** Distances per edge for a single rule (0 where that rule does not reach). */
 function distancesFor(edges: EdgeSetback[], ruleId: string): number[] {
   return edges.map((e) => e.components.find((c) => c.ruleId === ruleId)?.metres ?? 0);
@@ -43,11 +50,24 @@ function distancesFor(edges: EdgeSetback[], ruleId: string): number[] {
  * outline in local metres. FAR and open space are not geometric setbacks and
  * are deliberately not applied here.
  */
-export function computeEnvelope(plot: Ring2, scenario: Scenario): Envelope {
+/**
+ * Areas removed from the buildable space on top of the edge setbacks, each under its own rule id (e.g. a mapped
+ * road running through the plot, and the road setback from it).
+ */
+export interface KeepOut {
+  ruleId: string;
+  polygons: Polygon2[];
+}
+
+export function computeEnvelope(plot: Ring2, scenario: Scenario, keepOut: KeepOut[] = []): Envelope {
   const plotAreaM2 = area(plot);
-  const footprints = applyEdgeSetbacks(
-    plot,
-    scenario.edgeSetbacks.map((e) => e.metres),
+  const blocked = keepOut.flatMap((k) => k.polygons);
+  const footprints = minus(
+    applyEdgeSetbacks(
+      plot,
+      scenario.edgeSetbacks.map((e) => e.metres),
+    ),
+    blocked,
   );
   const ruleIds = [...new Set(scenario.edgeSetbacks.flatMap((e) => e.components.map((c) => c.ruleId)))];
   const byRule = ruleIds.map((ruleId) => {
@@ -55,6 +75,7 @@ export function computeEnvelope(plot: Ring2, scenario: Scenario): Envelope {
     const polygons = subtract(plot, kept);
     return { ruleId, polygons, areaM2: plotAreaM2 - kept.reduce((s, p) => s + polygonArea(p), 0) };
   });
+  for (const k of keepOut) if (k.polygons.length) byRule.push({ ruleId: k.ruleId, polygons: k.polygons, areaM2: k.polygons.reduce((s, p) => s + polygonArea(p), 0) });
   return {
     scenarioId: scenario.id,
     plotAreaM2,

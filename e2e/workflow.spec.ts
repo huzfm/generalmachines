@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
  * the UI (fallback buildings, search message) and are reported, not hidden, but
  * they are outside this app's control, so they do not fail the run.
  */
-const EXTERNAL = /overpass|nominatim|openfreemap|openstreetmap/i;
+const EXTERNAL = /overpass|nominatim|openfreemap|openstreetmap|arcgisonline/i;
 
 function watchErrors(page: Page) {
   const errors: string[] = [];
@@ -239,7 +239,17 @@ test("the view turns through 360°: rotate buttons and orbit", async ({ page }) 
       if (!all.length) throw new Error(`compass transform not understood: ${(el as HTMLElement).style.transform}`);
       return ((Number(all[all.length - 1][1]) % 360) + 360) % 360;
     });
-  const start = await bearing();
+  // Wait for the opening camera move (fit to the plot, 3D tilt) to finish: a turn starts from where the view is.
+  let settled = await bearing();
+  await expect
+    .poll(async () => {
+      const b = await page.waitForTimeout(400).then(bearing);
+      const still = Math.abs(b - settled) < 0.01;
+      settled = b;
+      return still;
+    }, { timeout: 15_000 })
+    .toBe(true);
+  const start = settled;
   // Eight quick 45° turns (faster than each animation): a full circle, back to the start.
   for (let i = 0; i < 8; i++) await page.getByRole("button", { name: "Turn the view right 45°" }).click();
   await expect.poll(async () => { const d = Math.abs((await bearing()) - start) % 360; return Math.min(d, 360 - d); }).toBeLessThan(1);
@@ -291,13 +301,87 @@ test("surrounding buildings come from the stored OSM snapshot, even with every O
   await expect(source).toHaveText(/OSM snapshot stored with the app/, { timeout: 20_000 });
   // Real OSM buildings with their height sources, not the unlabelled basemap fallback.
   const text = await page.getByRole("main").innerText();
-  const counts = [/Recorded height \((\d+)\)/, /levels × 3 m \((\d+)\)/, /No height data, drawn at 6 m \((\d+)\)/].map((r) => Number(r.exec(text)?.[1] ?? NaN));
+  const counts = [/Recorded height \((\d+)\)/, /levels × 3 m \((\d+)\)/, /drawn at 6 m \((\d+)\)/].map((r) => Number(r.exec(text)?.[1] ?? NaN));
   expect(counts.reduce((a, b) => a + b, 0)).toBeGreaterThan(100);
   await expect(page.getByText(/OSM building data unavailable/)).toHaveCount(0);
   // The example lies inside the snapshot: Overpass is never asked, so its outage cannot show.
   expect(overpass).toEqual([]);
   expect(watch.errors).toEqual([]);
   expect(watch.ownFailures()).toEqual([]);
+});
+
+test("satellite imagery: on in 3D and off in 2D by default, then the user's choice from the toolbar", async ({ page }) => {
+  const watch = watchErrors(page);
+  const tiles: string[] = [];
+  page.on("request", (r) => {
+    if (/arcgisonline\.com\/.*World_Imagery/.test(r.url())) tiles.push(r.url());
+  });
+  await open(page);
+  await page.getByRole("button", { name: "Load example site" }).click();
+  await expect(results(page).getByText(/Does A meet the rules\?/)).toBeVisible({ timeout: 30_000 });
+  const basemap = page.getByRole("group", { name: "Basemap" });
+  const sat = basemap.getByRole("button", { name: "Satellite" });
+  const map = basemap.getByRole("button", { name: "Map" });
+  // 3D opens on aerial imagery, with its attribution.
+  await expect(sat).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => tiles.length, { timeout: 20_000 }).toBeGreaterThan(0);
+  await expect(page.locator(".maplibregl-ctrl-attrib")).toContainText("Esri");
+  // 2D falls back to the drawn map, where the setback colours read best.
+  await page.getByRole("group", { name: "View mode" }).getByRole("button", { name: "2D" }).click();
+  await expect(map).toHaveAttribute("aria-pressed", "true");
+  // Once chosen, the user's basemap stays across view changes, and the layer panel agrees.
+  await sat.click();
+  await page.getByRole("group", { name: "View mode" }).getByRole("button", { name: "3D" }).click();
+  await page.getByRole("group", { name: "View mode" }).getByRole("button", { name: "2D" }).click();
+  await expect(sat).toHaveAttribute("aria-pressed", "true");
+  await inputs(page).getByRole("button", { name: /Map layers/ }).click();
+  await expect(page.getByRole("switch", { name: "Satellite imagery (Esri)" })).toHaveAttribute("aria-checked", "true");
+  await map.click();
+  await expect(page.getByRole("switch", { name: "Satellite imagery (Esri)" })).toHaveAttribute("aria-checked", "false");
+  await expect(results(page).getByRole("button", { name: /A · Compact tower/ })).toBeVisible();
+  expect(watch.errors).toEqual([]);
+});
+
+test("road overlap: a mapped soi through the example plot is flagged, removed from the buildable space, and kept clear", async ({ page }) => {
+  const watch = watchErrors(page);
+  await open(page);
+  await page.getByRole("button", { name: "Load example site" }).click();
+  await expect(results(page).getByText(/Does A meet the rules\?/)).toBeVisible({ timeout: 30_000 });
+  const check = page.getByTestId("road-check");
+  await expect(check).toContainText(/runs through the plot/, { timeout: 20_000 });
+  await expect(check).toContainText(/estimated from the road class/);
+  await expect(check).toContainText(/Removed from the buildable space: [\d,]+ m²/);
+  // The independent checklist confirms no floor of either concept stands on the road or in its setback.
+  for (const name of [/A · Compact tower/, /B · Low-rise, wide/]) {
+    await results(page).getByRole("button", { name }).click();
+    await expect(results(page).getByText("No floor on a mapped public road or in its road setback").first()).toBeAttached();
+  }
+  expect(watch.errors).toEqual([]);
+});
+
+test("collisions: existing buildings on the example plot are kept clear unless marked for demolition", async ({ page }) => {
+  const watch = watchErrors(page);
+  await open(page);
+  await page.getByRole("button", { name: "Load example site" }).click();
+  await expect(results(page).getByText(/Does A meet the rules\?/)).toBeVisible({ timeout: 30_000 });
+  const panel = page.getByTestId("existing-buildings");
+  await expect(panel).toContainText(/existing buildings? on the plot/, { timeout: 30_000 });
+  const all = page.getByRole("switch", { name: "Mark all existing buildings on the plot for demolition" });
+  // The example is a redevelopment site: everything on it is marked, so nothing is removed for buildings.
+  await expect(all).toBeChecked();
+  const gfaA = await conceptCard(page, /A · Compact tower/).innerText();
+  // Keep the buildings: they become keep-out zones, and the concepts regenerate around them.
+  await all.click();
+  const check = page.getByTestId("collision-check");
+  await expect(check).toContainText(/Removed from the buildable space: [\d,]+ m² \(\d+% of the plot\)/);
+  await expect(check).toContainText(/not legally verified boundaries/);
+  await expect.poll(async () => conceptCard(page, /A · Compact tower/).innerText(), { timeout: 20_000 }).not.toBe(gfaA);
+  await results(page).getByRole("button", { name: /A · Compact tower/ }).click();
+  await expect(results(page).getByText("No floor on a mapped existing building, water body, railway or restricted land").first()).toBeAttached();
+  // Marking them again restores the original concept.
+  await all.click();
+  await expect.poll(async () => conceptCard(page, /A · Compact tower/).innerText(), { timeout: 20_000 }).toBe(gfaA);
+  expect(watch.errors).toEqual([]);
 });
 
 test("narrow screen fallback stacks the map above the panels", async ({ page }) => {

@@ -1,12 +1,15 @@
 "use client";
 
-import { MapPinned, TrainFront, TriangleAlert } from "lucide-react";
+import { Hammer, MapPinned, ShieldAlert, TrainFront, TriangleAlert } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { RESTRICTION_LABEL, buildingsOnPlot, type CollisionItem } from "@/features/collisions/lib/collisions";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RULE_LABELS } from "@/features/regulations/engine/labels";
 import { fmtM, fmtM2 } from "@/features/regulations/engine/evaluate-site";
 import type { ScenarioId } from "@/features/regulations/engine/types";
 import { usePlanner } from "@/features/planner/planner-context";
 import { usePlannerStore } from "@/store/planner-store";
+import { totalArea } from "@/lib/geo/polygons";
 import { OutcomeIcon } from "./status";
 import { Term } from "./term";
 
@@ -136,5 +139,149 @@ export function AllowedSpace() {
         </p>
       ))}
     </div>
+  );
+}
+
+/**
+ * Road-overlap check: mapped public roads (OSM centrelines) that reach into the plot.
+ * - Verified: a road runs through the plot. Its area and its road setback are removed from the buildable space.
+ * - Possible: an estimated right-of-way reaches into the plot from outside. Warned about, not removed.
+ */
+export function RoadOverlapStatus() {
+  const { roads, keepOut, validation, evaluation } = usePlanner();
+  if (!validation?.valid || !evaluation || evaluation.blocking.length) return null;
+  if (!roads) return <p className="text-xs text-muted-foreground" data-testid="road-check">Road check: waiting for the map&apos;s road data around the plot…</p>;
+  const verified = roads.overlaps.filter((o) => o.kind === "verified");
+  const possible = roads.overlaps.filter((o) => o.kind === "estimated");
+  const removedM2 = keepOut.filter((k) => k.ruleId.startsWith("road.")).reduce((s, k) => s + totalArea(k.polygons), 0);
+  const widthText = (o: (typeof roads.overlaps)[number]) =>
+    `${fmtM(o.road.widthM)} right-of-way ${o.road.widthSource === "entered" ? "as you entered it" : "estimated from the road class"}`;
+  if (!verified.length && !possible.length)
+    return (
+      <p className="text-xs text-muted-foreground" data-testid="road-check">
+        Road check: no mapped public road reaches into the plot ({roads.roads.length} nearby, OSM centrelines).
+      </p>
+    );
+  return (
+    <div className="space-y-1.5" data-testid="road-check">
+      {verified.map((o) => (
+        <div key={o.road.id} className="space-y-0.5 rounded-md border border-rose-200 bg-rose-50 p-2 text-xs text-rose-900">
+          <p className="flex items-center gap-1.5 font-medium">
+            <TriangleAlert className="size-3.5" /> {o.road.label} runs through the plot
+          </p>
+          <p>
+            A mapped public road crosses the plot ({fmtM2(o.areaM2)} of road, {widthText(o)}). A public road cannot be built on, so it and its road setback
+            are removed from the buildable space.
+          </p>
+        </div>
+      ))}
+      {verified.length > 0 && <p className="text-xs text-rose-900">Removed from the buildable space: {fmtM2(removedM2)} (road and setback). Road position: OSM, verified on the map; width: see above.</p>}
+      {possible.map((o) => (
+        <div key={o.road.id} className="space-y-0.5 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+          <p className="flex items-center gap-1.5 font-medium">
+            <TriangleAlert className="size-3.5" /> Plot may extend into {o.road.label}
+          </p>
+          <p>
+            With a {widthText(o)}, the road&apos;s boundary would lie up to {fmtM(o.depthM)} inside the plot ({fmtM2(o.areaM2)}).
+            {o.facing ? " Check that the road edge was drawn on the road boundary, not the centre of the road, and the right-of-way you entered." : " Check the plot outline against the road on the map."}{" "}
+            This boundary is estimated (no cadastral data), so the area is not removed.
+          </p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+
+const pctOf = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : "—");
+
+/**
+ * Collision check: mapped existing buildings, water, railways and restricted land on the plot (Turf.js).
+ * Existing buildings are kept clear unless the user marks them for demolition / redevelopment.
+ */
+export function CollisionStatus() {
+  const { collisions, validation, evaluation } = usePlanner();
+  const demolition = usePlannerStore((s) => s.demolition);
+  const setDemolish = usePlannerStore((s) => s.setDemolish);
+  const setDemolishAll = usePlannerStore((s) => s.setDemolishAll);
+  if (!validation?.valid || !evaluation || evaluation.blocking.length || !collisions) return null;
+  const { items, status, plotAreaM2, keepOutM2 } = collisions;
+  const keep = items.filter((i) => i.treatment === "keep-out");
+  const others = keep.filter((i) => i.kind !== "building");
+  const buildings = buildingsOnPlot(collisions);
+  const advisory = items.filter((i) => i.treatment === "advisory");
+  const waiting = [status.buildings !== "ready" && "existing buildings", status.tiles !== "ready" && "water and rail"].filter(Boolean);
+
+  return (
+    <div className="space-y-1.5" data-testid="collision-check">
+      {waiting.length > 0 && <p className="text-xs text-muted-foreground">Collision check: waiting for map data around the plot ({waiting.join(", ")})…</p>}
+      {!items.length && !waiting.length && (
+        <p className="text-xs text-muted-foreground">Collision check: no mapped building, water body, railway or restricted land on the plot.</p>
+      )}
+
+      {others.map((i) => (
+        <div key={i.id} className="space-y-0.5 rounded-md border border-rose-200 bg-rose-50 p-2 text-xs text-rose-900">
+          <p className="flex items-center gap-1.5 font-medium">
+            <ShieldAlert className="size-3.5" /> {RESTRICTION_LABEL[i.kind]} on the plot: {i.label}
+          </p>
+          <p>
+            {fmtM2(i.areaM2)} of the plot overlaps it. It cannot be built on, so it is removed from the buildable space and any design touching it fails the
+            checklist.
+          </p>
+        </div>
+      ))}
+
+      {buildings.length > 0 && (
+        <div className="space-y-1 rounded-md border p-2 text-xs" data-testid="existing-buildings">
+          <p className="flex items-center gap-1.5 font-medium">
+            <Hammer className="size-3.5" /> {buildings.length} existing building{buildings.length > 1 ? "s" : ""} on the plot
+          </p>
+          <p className="text-muted-foreground">
+            Kept clear unless you mark them for demolition or redevelopment. Kept buildings are shown in red and removed from the buildable space.
+          </p>
+          <label className="flex items-center justify-between gap-2 font-medium">
+            <span>Redevelop the whole plot (demolish all)</span>
+            <Switch size="sm" checked={demolition.all} onCheckedChange={setDemolishAll} aria-label="Mark all existing buildings on the plot for demolition" />
+          </label>
+          <ul className="space-y-0.5">
+            {buildings.map((b) => (
+              <BuildingRow key={b.id} item={b} all={demolition.all} onChange={(on) => setDemolish(b.id, on)} />
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {keep.length > 0 && (
+        <p className="text-xs text-rose-900">
+          Removed from the buildable space: {fmtM2(keepOutM2)} ({pctOf(keepOutM2, plotAreaM2)} of the plot).
+        </p>
+      )}
+
+      {advisory.map((i) => (
+        <p key={i.id} className="flex gap-1.5 rounded-md bg-amber-50 p-2 text-[11px] text-amber-800">
+          <TriangleAlert className="size-3.5 shrink-0" /> {i.label}: {fmtM2(i.areaM2)} on the plot. {i.note}
+        </p>
+      ))}
+
+      {items.length > 0 && (
+        <p className="text-[10px] leading-snug text-muted-foreground">
+          Mapped restrictions, not legally verified boundaries: positions from {collisions.buildingsOrigin || "OpenStreetMap"} and the basemap, good to a few
+          metres; canal and railway widths are assumed. Only a cadastral survey establishes legal boundaries.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function BuildingRow({ item, all, onChange }: { item: CollisionItem; all: boolean; onChange: (on: boolean) => void }) {
+  const marked = item.treatment === "demolish";
+  return (
+    <li className="flex items-center justify-between gap-2">
+      <span className={marked ? "text-muted-foreground line-through" : "text-rose-900"}>
+        {item.label} · {fmtM2(item.areaM2)}
+        {item.shareInside < 0.95 ? ` (${pctOf(item.shareInside, 1)} of it on the plot)` : ""}
+      </span>
+      <Switch size="sm" checked={marked} disabled={all} onCheckedChange={onChange} aria-label={`Mark ${item.label} for demolition`} />
+    </li>
   );
 }

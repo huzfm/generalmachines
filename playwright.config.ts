@@ -17,7 +17,9 @@ export default defineConfig({
     baseURL: `http://localhost:${PORT}`,
     viewport: { width: 1440, height: 900 },
     trace: "retain-on-failure",
-    launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] },
+    // HTTP/2 is off because headless Chrome on the test machine stalled on HTTP/2 tile requests to
+    // tiles.openfreemap.org (they never completed), while curl over HTTP/2 and Chrome over HTTP/1.1 got them in seconds.
+    launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--disable-http2", "--disable-quic"] },
   },
   projects: [
     {

@@ -1,5 +1,14 @@
 import type { LngLat } from "@/types/geo";
-import { fetchContextBuildings, lastOverpassHost, parseBuildings, type ContextBuildings, type OverpassWay } from "./context-buildings";
+import {
+  fetchContextBuildings,
+  lastOverpassHost,
+  parseBuildings,
+  parseTrees,
+  type ContextBuildings,
+  type ContextData,
+  type ContextTrees,
+  type OverpassElement,
+} from "./context-buildings";
 
 /**
  * A snapshot of the real OpenStreetMap buildings in and around ย.9, stored with the app
@@ -14,7 +23,7 @@ import { fetchContextBuildings, lastOverpassHost, parseBuildings, type ContextBu
 export const SNAPSHOT_BASE = "/data/osm-buildings";
 
 export interface SnapshotIndex {
-  v: 1;
+  v: 2;
   licence: string;
   tileDeg: number;
   coordQuantumDeg: number;
@@ -25,12 +34,19 @@ export interface SnapshotIndex {
   tiles: string[];
 }
 
-/** One stored tile: [osm way id, height, building:levels, min_height, name, delta-encoded ring]. */
+type Tags = Record<string, string>;
+/**
+ * One stored tile (v2): closed ways [id, tags, ring], multipolygon relations [id, tags, [[role, line]]]
+ * with role "o" (outer) or "i" (inner), and trees [id, tags, x, y]. Coordinates are integer steps of
+ * `coordQuantumDeg` from `origin`; each ring or line is delta-encoded from the origin.
+ */
 export interface SnapshotTile {
-  v: 1;
+  v: 2;
   origin: [number, number];
   osmBase: string | null;
-  b: [number, string | null, string | null, string | null, string | null, number[]][];
+  w: [number, Tags, number[]][];
+  r: [number, Tags, ["o" | "i", number[]][]][];
+  n: [number, Tags, number, number][];
 }
 
 export const tileKey = (tx: number, ty: number) => `${tx}_${ty}`;
@@ -48,25 +64,26 @@ export function tilesForCircle(center: LngLat, radiusM: number, tileDeg: number)
   return keys;
 }
 
-/** Decode a tile into Overpass-shaped ways (so live and stored data share one parser). */
-export function decodeTile(tile: SnapshotTile, quantumDeg: number): OverpassWay[] {
+/** Decode a tile into Overpass-shaped elements (so live and stored data share one parser). */
+export function decodeTile(tile: SnapshotTile, quantumDeg: number): OverpassElement[] {
   const [x0, y0] = tile.origin;
-  return tile.b.map(([id, height, levels, minHeight, name, d]) => {
-    const tags: Record<string, string> = { building: "yes" };
-    if (height !== null) tags.height = height;
-    if (levels !== null) tags["building:levels"] = levels;
-    if (minHeight !== null) tags.min_height = minHeight;
-    if (name !== null) tags.name = name;
-    const geometry: { lat: number; lon: number }[] = [];
+  const line = (d: number[]) => {
+    const out: { lat: number; lon: number }[] = [];
     let x = 0;
     let y = 0;
     for (let i = 0; i < d.length; i += 2) {
       x += d[i];
       y += d[i + 1];
-      geometry.push({ lon: +(x0 + x * quantumDeg).toFixed(7), lat: +(y0 + y * quantumDeg).toFixed(7) });
+      out.push({ lon: +(x0 + x * quantumDeg).toFixed(7), lat: +(y0 + y * quantumDeg).toFixed(7) });
     }
-    return { type: "way", id, tags, geometry };
-  });
+    return out;
+  };
+  const els: OverpassElement[] = [];
+  for (const [id, tags, d] of tile.w) els.push({ type: "way", id, tags, geometry: line(d) });
+  for (const [id, tags, members] of tile.r)
+    els.push({ type: "relation", id, tags, members: members.map(([role, d]) => ({ type: "way", role: role === "i" ? "inner" : "outer", geometry: line(d) })) });
+  for (const [id, tags, x, y] of tile.n) els.push({ type: "node", id, tags, lon: +(x0 + x * quantumDeg).toFixed(7), lat: +(y0 + y * quantumDeg).toFixed(7) });
+  return els;
 }
 
 /** Buildings whose footprint comes within `radiusM` of `center` (bounding-box test, like Overpass `around`). */
@@ -82,8 +99,16 @@ export function withinRadius(fc: ContextBuildings, center: LngLat, radiusM: numb
   return { type: "FeatureCollection", features };
 }
 
+export function treesWithinRadius(fc: ContextTrees, center: LngLat, radiusM: number): ContextTrees {
+  const kx = mPerDegLng(center[1]);
+  return {
+    type: "FeatureCollection",
+    features: fc.features.filter(({ geometry: { coordinates: [x, y] } }) => Math.hypot((x - center[0]) * kx, (y - center[1]) * M_PER_DEG_LAT) <= radiusM),
+  };
+}
+
 let indexPromise: Promise<SnapshotIndex | null> | null = null;
-const tileCache = new Map<string, Promise<OverpassWay[]>>();
+const tileCache = new Map<string, Promise<OverpassElement[]>>();
 /** For tests: forget the loaded index and tiles. */
 export function resetSnapshotCache() {
   indexPromise = null;
@@ -93,6 +118,7 @@ export function resetSnapshotCache() {
 function loadIndex(): Promise<SnapshotIndex | null> {
   indexPromise ??= fetch(`${SNAPSHOT_BASE}/index.json`)
     .then((r) => (r.ok ? (r.json() as Promise<SnapshotIndex>) : null))
+    .then((i) => (i && i.v === 2 ? i : null))
     .catch(() => {
       indexPromise = null; // try again next time
       return null;
@@ -100,7 +126,7 @@ function loadIndex(): Promise<SnapshotIndex | null> {
   return indexPromise;
 }
 
-function loadTile(key: string, quantumDeg: number, signal: AbortSignal): Promise<OverpassWay[]> {
+function loadTile(key: string, quantumDeg: number, signal: AbortSignal): Promise<OverpassElement[]> {
   let p = tileCache.get(key);
   if (!p) {
     p = fetch(`${SNAPSHOT_BASE}/${key}.json`, { signal })
@@ -115,8 +141,7 @@ function loadTile(key: string, quantumDeg: number, signal: AbortSignal): Promise
   return p;
 }
 
-export interface SnapshotResult {
-  fc: ContextBuildings;
+export interface SnapshotResult extends ContextData {
   osmBase: string | null;
 }
 
@@ -131,10 +156,17 @@ export async function snapshotBuildings(center: LngLat, radiusM: number, signal:
   const keys = tilesForCircle(center, radiusM, index.tileDeg);
   if (!keys.every((k) => have.has(k))) return null;
   const tiles = await Promise.all(keys.map((k) => loadTile(k, index.coordQuantumDeg, signal)));
-  // A building crossing a tile edge is stored in every tile it touches: keep it once.
-  const seen = new Set<number>();
-  const ways = tiles.flat().filter((w) => (seen.has(w.id) ? false : (seen.add(w.id), true)));
-  return { fc: withinRadius(parseBuildings(ways), center, radiusM), osmBase: index.osmBase };
+  // An object crossing a tile edge is stored in every tile it touches: keep it once.
+  const seen = new Set<string>();
+  const els = tiles.flat().filter((e) => {
+    const k = `${e.type}/${e.id}`;
+    return seen.has(k) ? false : (seen.add(k), true);
+  });
+  return {
+    buildings: withinRadius(parseBuildings(els), center, radiusM),
+    trees: treesWithinRadius(parseTrees(els), center, radiusM),
+    osmBase: index.osmBase,
+  };
 }
 
 /** Where the surrounding buildings shown came from. */
@@ -148,14 +180,14 @@ export async function loadContextBuildings(
   center: LngLat,
   radiusM: number,
   signal: AbortSignal,
-): Promise<{ fc: ContextBuildings; source: ContextSource }> {
+): Promise<ContextData & { source: ContextSource }> {
   try {
     const snap = await snapshotBuildings(center, radiusM, signal);
-    if (snap) return { fc: snap.fc, source: { kind: "snapshot", osmBase: snap.osmBase } };
+    if (snap) return { buildings: snap.buildings, trees: snap.trees, source: { kind: "snapshot", osmBase: snap.osmBase } };
   } catch (err) {
     if (signal.aborted) throw err;
     // A missing or damaged tile: fall through to live data.
   }
-  const fc = await fetchContextBuildings(center, radiusM, signal);
-  return { fc, source: { kind: "live", host: lastOverpassHost() } };
+  const live = await fetchContextBuildings(center, radiusM, signal);
+  return { ...live, source: { kind: "live", host: lastOverpassHost() } };
 }

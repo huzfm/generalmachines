@@ -57,24 +57,87 @@ Sidebar panels · metrics panel · map overlays (MapLibre) · massing (Three.js)
   database error from some workers behind overpass.kumi.systems and overpass.private.coffee), so the app does not
   depend on them in the supported zone:
   1. **Stored snapshot** (`public/data/osm-buildings/`, built by `scripts/data/fetch-context-buildings.mjs`): every OSM
-     building in 0.01° tiles within ~550 m of any ย.9 area, with the raw `height`, `building:levels`, `min_height` and
-     `name` tags. The app loads only the 1–4 tiles a 350 m circle touches (gzipped, tens of kB each), removes
+     building in 0.01° tiles within ~550 m of any ย.9 area: building ways, `building:part` ways, building multipolygon
+     relations (member lines, stitched into rings by the app) and `natural=tree` nodes, with the raw OSM tags the app
+     reads (heights, levels, roof, colour, material, name). The app loads only the 1–4 tiles a 350 m circle touches (gzipped, tens of kB each), removes
      duplicates across tile edges, and parses them with the same code as a live answer. The legend says "OSM snapshot
      stored with the app" and its OSM date.
   2. **Live Overpass**, only where the snapshot does not reach (a view outside ย.9): three instances with 12 s each;
      the last one that worked is tried first and one that failed goes last; an HTML error page, an empty result or a
      remark counts as a failure. The legend names the instance that answered.
   3. **Basemap buildings** (below) if both fail.
-- **Heights,** in order of preference, each shown in its own neutral grey with counts in the legend:
+- **Shapes (Simple 3D Buildings).** Multipolygon buildings keep their courtyards as holes. Where a building has
+  mapped `building:part`s, the parts are drawn (each with its own `height`, `min_height` or `building:min_level`) and
+  the outline that contains them is not, so a tower on a podium keeps its real shape.
+- **Heights,** in order of preference, with counts in the legend:
   1. a recorded `height` tag;
   2. `building:levels` × 3 m (estimated);
-  3. 6 m when nothing is recorded, so the footprint stays visible.
+  3. 6 m when nothing is recorded, so the footprint stays visible. These are drawn **see-through** (a separate
+     layer at 55 % opacity), so a guessed volume never reads as a measured one; over aerial imagery the real roof
+     shows through.
+- **Facade colour** is the OSM `building:colour` where mapped (validated as a colour MapLibre can draw), otherwise a
+  neutral ramp by height source. No windows, materials or roofs are invented. Roof shapes (`roof:shape`) cannot be
+  drawn by MapLibre extrusions, and none are mapped around the example; they are kept in the data for later.
+- **Data density.** Around the example (one 0.01° tile, 1,296 buildings) OSM records a height for 1 building and
+  floors for 20, and no parts, roof shapes or trees. Most surroundings are therefore see-through 6 m volumes: that
+  is what the open data says. Microsoft's global ML footprints were checked as a height source and carry no heights
+  for Thailand.
+- **Trees.** Mapped `natural=tree` nodes are drawn flat as crowns on the ground, at `diameter_crown` or an assumed
+  6 m (stated in the legend). Parks, woods and grass come from the basemap.
 - **Buildings on the plot.** Existing buildings whose centre lies inside the plot are drawn as dashed outlines, not
   volumes, so the proposal reads clearly. They are not removed from the data.
 - **Fallback.** If neither the snapshot nor Overpass can serve the view, the basemap's own building extrusions are shown. Their heights mix recorded and
   estimated values, and the legend says so.
-- **Roads** come from the basemap (OpenFreeMap / OpenMapTiles). Attribution: OpenFreeMap, OpenMapTiles and OpenStreetMap
-  (from the basemap), plus the zoning plan and OSM (ours).
+- **Roads** come from the basemap (OpenFreeMap / OpenMapTiles), restyled to their real widths (carriageways,
+  footpaths, the elevated transit lines). Attribution: OpenFreeMap, OpenMapTiles and OpenStreetMap (from the
+  basemap), plus the zoning plan and OSM (ours).
+- **Satellite imagery** (toolbar Map / Satellite, or Map layers → Satellite imagery): Esri World Imagery as a raster layer
+  directly above the background. With it on, the basemap's own fills and lines are hidden (the photo shows the
+  real ground, roads and trees), its labels stay, and every layer of this app stays. Its attribution ("Imagery ©
+  Esri, Maxar, Earthstar Geographics…") appears in the map credits only while it is on. It is used under Esri's terms
+  for this non-commercial feasibility aid; a production deployment would use an ArcGIS Location Platform key. The
+  imagery is orthorectified to the ground, so tall buildings lean and OSM outlines can sit a few metres off roofs.
+- **Map / Satellite** is a toolbar switch. Until the user picks one, 3D opens on imagery and 2D on the drawn map (where the setback colours read best).
+- **Lighting.** MapLibre's light: a warm late-morning sun from the south-south-west and a hazy sky at the horizon.
+  MapLibre extrusions do not cast shadows.
+
+## Road overlap (`features/roads/`)
+
+- **Data.** After the map's tiles around the plot have loaded (`idle`), the map reads the road lines of the basemap's
+  own OpenMapTiles `transportation` layer within ~90 m of the plot (`collectRoads`): duplicate segments from
+  neighbouring tiles are dropped, pieces are chained into whole roads, and names come from `transportation_name`. If
+  the plot is not fully in view, the previous result is kept and the check says it is waiting. No Overpass request.
+- **Analysis** (`analyseRoads`, pure, in the derivation pipeline so it updates live): each public road gets a
+  corridor of centreline ± half its width (entered for the road faced, class estimate otherwise; A-19). A centreline
+  running ≥ 2 m inside the plot is a **verified** overlap; an estimated boundary reaching ≥ 1 m in is a **possible**
+  overlap.
+- **Effect.** Verified roads become keep-out areas (`mappedRoadKeepOut`): the road surface and the ข้อ 50 setback from
+  its boundary, under their own rule ids (`road.mapped-surface`, `road.mapped-setback`), so they are drawn and
+  toggled like the other setback layers. They are subtracted in `computeEnvelope`, in `MassingModel` at every height,
+  and in the generator; the checker rebuilds the keep-out from the road centrelines with the measured building's
+  setback tier and fails any floor inside it. Possible overlaps are warned about and drawn (dashed right-of-way
+  line, orange area) but not removed.
+
+## Collision detection (`features/collisions/`)
+
+- **Data.** Existing buildings are the OSM context buildings the map already loads (snapshot or Overpass; when both
+  fail, the basemap's building outlines). Water (`water` polygons; `waterway` centrelines buffered by an assumed
+  width), railways (`transportation` rail/transit centrelines, 10 m corridor) and restricted land (`landuse` military,
+  railway) are read from the same vector tiles as the roads (`collectTileRestrictions`); tile duplicates are unioned.
+  Public roads stay with the road-overlap check above.
+- **Analysis** (`analyseCollisions`, Turf.js in lng/lat, in the derivation pipeline so it follows every plot edit): a
+  bounding-box prefilter, then `booleanIntersects` and `intersect` against the plot; areas are geodesic (`area`).
+  Overlaps are **keep-out** (removed), **demolish** (an existing building the user marked for demolition or
+  redevelopment) or **advisory** (a boundary sliver under 6 m² that is mostly off the plot, or a pond). Keep-out
+  overlaps are unioned per kind.
+- **Effect.** Keep-out zones are converted to the plot's local metres and added to the keep-out list under
+  `collision.building / water / rail / restricted`: subtracted from the envelope, the massing and the generator, and
+  drawn red. The checker's independent "No floor on a mapped existing building, water body, railway or restricted
+  land" check fails any floor inside them and is "unknown" while a source is still loading. A plot ≥ 98 % covered
+  blocks design generation with a reason. Existing buildings marked for demolition are drawn flat (slate dashed);
+  unmarked ones stay standing in 3D.
+- **Mapped, not legal.** Every message and the legend say that these are mapped restrictions, not legally verified
+  boundaries (A-20).
 
 ## Envelope algorithm (`features/envelope/lib/massing.ts`)
 

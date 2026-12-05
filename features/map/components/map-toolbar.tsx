@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Crosshair, Focus, Orbit, RotateCcw, RotateCw, Square } from "lucide-react";
+import { Box, Crosshair, Focus, Map as MapIcon, Orbit, RotateCcw, RotateCw, Satellite, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { usePlanner } from "@/features/planner/planner-context";
 import { usePlannerStore } from "@/store/planner-store";
@@ -15,6 +15,8 @@ export function MapToolbar() {
   const setDesignId = usePlannerStore((s) => s.setDesignId);
   const orbiting = usePlannerStore((s) => s.orbiting);
   const setOrbiting = usePlannerStore((s) => s.setOrbiting);
+  const satellite = usePlannerStore((s) => s.layers.satellite);
+  const setLayer = usePlannerStore((s) => s.setLayer);
   const { designs, designsPending } = usePlanner();
   const options = designs && !designsPending ? designs.designs : [];
   return (
@@ -25,6 +27,14 @@ export function MapToolbar() {
         </Button>
         <Button size="xs" variant={viewMode === "3d" ? "default" : "ghost"} onClick={() => setViewMode("3d")} aria-pressed={viewMode === "3d"} title="3D view: envelope, concepts and surrounding buildings">
           <Box /> 3D
+        </Button>
+      </div>
+      <div className="flex rounded-md bg-muted p-0.5" role="group" aria-label="Basemap">
+        <Button size="xs" variant={!satellite ? "default" : "ghost"} onClick={() => setLayer("satellite", false)} aria-pressed={!satellite} title="Drawn map (OpenStreetMap)">
+          <MapIcon /> Map
+        </Button>
+        <Button size="xs" variant={satellite ? "default" : "ghost"} onClick={() => setLayer("satellite", true)} aria-pressed={satellite} title="Aerial imagery (Esri World Imagery)">
+          <Satellite /> Satellite
         </Button>
       </div>
       {options.length > 0 && (

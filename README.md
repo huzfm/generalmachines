@@ -43,6 +43,7 @@ Requires Node 20+ and pnpm. No accounts, API keys or environment variables are n
 
 **External services** (all public and free, called from the browser):
 - OpenFreeMap: basemap tiles.
+- Esri World Imagery: aerial photos, only when **Satellite imagery** is switched on under Map layers.
 - Overpass: surrounding buildings, only for views outside ย.9. Inside it they come from an OSM snapshot stored with the app
   (`public/data/osm-buildings/`), because the public Overpass servers are often down.
 - Nominatim: search, only when the user submits a search.

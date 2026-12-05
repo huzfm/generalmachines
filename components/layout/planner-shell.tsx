@@ -10,7 +10,7 @@ import { MassingPanel } from "@/components/planner/massing-panel";
 import { PlotActions, PlotInputs, PlotMeasurementsView, loadExampleSite } from "@/components/planner/plot-panel";
 import { PlainSummary } from "@/components/planner/plain-summary";
 import { RegulationList } from "@/components/planner/regulation-list";
-import { AllowedSpace, ZoneStatus } from "@/components/planner/site-summary";
+import { AllowedSpace, CollisionStatus, RoadOverlapStatus, ZoneStatus } from "@/components/planner/site-summary";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PlannerProvider, usePlanner } from "@/features/planner/planner-context";
@@ -156,6 +156,8 @@ function InputSidebar() {
         <PlotActions />
         <PlotMeasurementsView />
         <ZoneStatus />
+        <RoadOverlapStatus />
+        <CollisionStatus />
       </Step>
       <Step n={2} title="The road and what to build">
         <PlotInputs />

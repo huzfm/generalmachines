@@ -51,7 +51,7 @@ describe("fetchContextBuildings: unreliable Overpass servers", () => {
     vi.stubGlobal("fetch", fetch);
     const fc = await fetchContextBuildings([100.5, 13.7], 300, new AbortController().signal);
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(fc.features).toHaveLength(1);
+    expect(fc.buildings.features).toHaveLength(1);
   });
 
   it("reports the reason when every server comes back empty", async () => {
@@ -75,7 +75,7 @@ describe("fetchContextBuildings: unreliable Overpass servers", () => {
     const html = new Response("<html>runtime error: open64</html>", { headers: { "content-type": "text/html" } });
     const fetch = vi.fn().mockResolvedValueOnce(html).mockResolvedValueOnce(json({ elements: [way] }));
     vi.stubGlobal("fetch", fetch);
-    expect((await fetchContextBuildings([100.5, 13.7], 300, new AbortController().signal)).features).toHaveLength(1);
+    expect((await fetchContextBuildings([100.5, 13.7], 300, new AbortController().signal)).buildings.features).toHaveLength(1);
     expect(fetch.mock.calls.map((c) => c[0])).toEqual([OVERPASS_ENDPOINTS[0], OVERPASS_ENDPOINTS[1]]);
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("<html/>", { headers: { "content-type": "text/html" } }))));
     await expect(fetchContextBuildings([100.5, 13.7], 300, new AbortController().signal)).rejects.toThrow(/error page instead of data/);

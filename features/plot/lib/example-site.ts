@@ -24,6 +24,8 @@ export const EXAMPLE_SITE = {
   roadEdgeIndex: 0,
   roadWidthM: 20,
   roadWidthNote: "Assumed 20 m right-of-way for Ekkamai Road; not surveyed.",
+  /** Treated as a redevelopment site: the existing buildings on it are marked for demolition when it loads. */
+  redevelopment: true,
 } as const;
 
 /**

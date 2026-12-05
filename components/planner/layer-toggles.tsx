@@ -29,6 +29,8 @@ const GROUPS: { title: string; items: { key: BaseKey; label: string }[] }[] = [
     title: "Context",
     items: [
       { key: "context", label: "Surrounding buildings" },
+      { key: "trees", label: "Mapped trees" },
+      { key: "satellite", label: "Satellite imagery (Esri)" },
       { key: "zoning", label: "Zoning map" },
       { key: "stations", label: "Rail stations" },
     ],

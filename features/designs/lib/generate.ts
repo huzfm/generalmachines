@@ -1,9 +1,11 @@
 import { BUILDING_CONTROL_RULES } from "@/data/regulations/bangkok/building-control";
+import { mappedRoadKeepOut } from "@/features/roads/lib/keep-out";
+import { BLOCKING_SHARE, RESTRICTION_LABEL } from "@/features/collisions/lib/collisions";
 import { checkDesign, measureDesign, siteMaxGfa, type ComplianceContext } from "@/features/compliance/check-design";
 import { MassingModel, type Envelope3D } from "@/features/envelope/lib/massing";
 import { fmtM, fmtM2 } from "@/features/regulations/engine/evaluate-site";
 import type { Scenario, ScenarioId } from "@/features/regulations/engine/types";
-import { insetPolygons, openPolygons, perimeter, totalArea } from "@/lib/geo/polygons";
+import { insetPolygons, openPolygons, perimeter, totalArea, unionPolygons } from "@/lib/geo/polygons";
 import type { Polygon2, Ring2, Vec2 } from "@/types/geo";
 import { shapeLowRiseStack, type FormFrame } from "./form";
 import type { Adjustment, ComplianceReport, Design, DesignFloor, DesignGeometry, DesignId, DesignParams } from "../types";
@@ -280,7 +282,11 @@ export interface DesignSet {
 function regimeOf(ctx: DesignContext, id: ScenarioId): Regime | null {
   const scenario = ctx.evaluation.scenarios.find((s) => s.id === id);
   if (!scenario) return null;
-  const model = new MassingModel(ctx.plot, scenario);
+  const keepOut = [
+    ...mappedRoadKeepOut(ctx.plot, ctx.roads, ctx.evaluation, true).flatMap((k) => k.polygons),
+    ...(ctx.restrictions?.zones ?? []).flatMap((z) => z.polygons),
+  ];
+  const model = new MassingModel(ctx.plot, scenario, keepOut);
   return { scenario, envelope: model.envelope(), frame: model.frame };
 }
 
@@ -339,6 +345,13 @@ export function generateDesigns(ctx: DesignContext): DesignSet {
   const ev = ctx.evaluation;
   if (ev.blocking.length || !ev.scenarios.length) return { designs: [], blocked: ev.blocking.length ? ev.blocking : ["No building regime applies to this plot."] };
   if (!(ctx.floorHeightM > 0)) return { designs: [], blocked: ["Enter a floor-to-floor height."] };
+  // A plot (almost) wholly covered by mapped restrictions: nothing can be generated.
+  const restricted = totalArea(unionPolygons((ctx.restrictions?.zones ?? []).flatMap((z) => z.polygons)));
+  const plotArea = totalArea([{ outer: ctx.plot, holes: [] }]);
+  if (plotArea > 0 && restricted >= BLOCKING_SHARE * plotArea) {
+    const kinds = (ctx.restrictions?.zones ?? []).map((z) => RESTRICTION_LABEL[z.kind].toLowerCase()).join(", ");
+    return { designs: [], blocked: [`The plot is covered by mapped restrictions (${kinds}): there is no ground to build on. Mark existing buildings for demolition if the site is to be redeveloped, or redraw the plot.`] };
+  }
 
   const low = regimeOf(ctx, "low-rise");
   const high = regimeOf(ctx, "high-rise");

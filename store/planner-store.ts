@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import type { BuildingType } from "@/data/regulations/schema";
+import type { Demolition } from "@/features/collisions/lib/collisions";
 import type { DesignId } from "@/features/designs/types";
 import { DEFAULT_FLOOR_HEIGHT_M } from "@/features/planner/limits";
 import type { ScenarioId } from "@/features/regulations/engine/types";
@@ -15,6 +16,10 @@ export interface LayerVisibility {
   footprint: boolean;
   stations: boolean;
   context: boolean;
+  /** Mapped trees (OSM). */
+  trees: boolean;
+  /** Aerial imagery under the map (Esri World Imagery). */
+  satellite: boolean;
   /** Proposed massing (Three.js). */
   envelope: boolean;
   floors: boolean;
@@ -62,6 +67,13 @@ interface PlannerState {
   envelopeOpacity: number;
   /** The user moved the opacity slider: automatic defaults no longer change it. */
   envelopeOpacityByUser: boolean;
+  satelliteByUser: boolean;
+  /** Existing buildings on the plot explicitly marked for demolition / redevelopment; all others must be kept clear of. */
+  demolition: Demolition;
+  /** Mark (or unmark) one existing building for demolition. */
+  setDemolish: (id: string, on: boolean) => void;
+  /** Mark (or unmark) every existing building on the plot for demolition / redevelopment. */
+  setDemolishAll: (on: boolean) => void;
   /** Before the user touches the slider: a faint default while a building option is shown, the normal one otherwise. */
   syncAutoEnvelopeOpacity: (buildingShown: boolean) => void;
   /** Floor-to-floor height used to slice the envelope (m). */
@@ -119,6 +131,9 @@ const initialLayers = (): LayerVisibility => ({
   footprint: true,
   stations: true,
   context: true,
+  trees: true,
+  // Aerial imagery is on in 3D (the opening view) and off in 2D, until the user picks one (see setViewMode).
+  satellite: true,
   envelope: true,
   floors: false,
   maxHeight: true,
@@ -129,6 +144,12 @@ const initialLayers = (): LayerVisibility => ({
     "bc.openings": true,
     "bc.around": true,
     "bc.highrise-setback": true,
+    "road.mapped-surface": true,
+    "road.mapped-setback": true,
+    "collision.building": true,
+    "collision.water": true,
+    "collision.rail": true,
+    "collision.restricted": true,
   },
 });
 
@@ -145,6 +166,9 @@ const initialInputs = () => ({
   viewMode: "3d" as ViewMode,
   envelopeOpacity: ENVELOPE_OPACITY_DEFAULT,
   envelopeOpacityByUser: false,
+  /** True once the user has chosen map or satellite; until then the basemap follows the view (3D satellite, 2D map). */
+  satelliteByUser: false,
+  demolition: { all: false, ids: [] } as Demolition,
   floorHeightM: DEFAULT_FLOOR_HEIGHT_M,
   selectedFloor: null as number | null,
   highlightRuleId: null as string | null,
@@ -172,12 +196,24 @@ export const usePlannerStore = create<PlannerState>()((set) => ({
   setRoadWidthM: (roadWidthM) => set({ roadWidthM }),
   setBuildingType: (buildingType) => set({ buildingType }),
   setScenarioId: (scenarioId) => set({ scenarioId }),
-  setLayer: (key, on) => set((s) => ({ layers: { ...s.layers, [key]: on } })),
+  setLayer: (key, on) => set((s) => ({ layers: { ...s.layers, [key]: on }, ...(key === "satellite" ? { satelliteByUser: true } : {}) })),
   setRuleLayer: (ruleId, on) => set((s) => ({ layers: { ...s.layers, rules: { ...s.layers.rules, [ruleId]: on } } })),
   setPickingRoadEdge: (pickingRoadEdge) => set({ pickingRoadEdge }),
   setDrawing: (drawing) => set({ drawing }),
-  send: (cmd) => set({ command: { ...cmd, nonce: ++nonce } as MapCommand }),
-  setViewMode: (viewMode) => set({ viewMode }),
+  // A new or cleared plot starts with no building marked for demolition: marks are made for a particular site.
+  send: (cmd) =>
+    set({
+      command: { ...cmd, nonce: ++nonce } as MapCommand,
+      ...(cmd.kind === "draw" || cmd.kind === "clear" || cmd.kind === "load-plot" ? { demolition: { all: false, ids: [] } } : {}),
+    }),
+  setViewMode: (viewMode) =>
+    set((s) => ({ viewMode, ...(s.satelliteByUser ? {} : { layers: { ...s.layers, satellite: viewMode === "3d" } }) })),
+  setDemolish: (id, on) =>
+    set((s) => {
+      const ids = s.demolition.ids.filter((x) => x !== id);
+      return { demolition: { all: s.demolition.all, ids: on ? [...ids, id] : ids } };
+    }),
+  setDemolishAll: (all) => set((s) => ({ demolition: { all, ids: all ? s.demolition.ids : [] } })),
   setEnvelopeOpacity: (envelopeOpacity) => set({ envelopeOpacity: Math.min(1, Math.max(0.05, envelopeOpacity)), envelopeOpacityByUser: true }),
   syncAutoEnvelopeOpacity: (buildingShown) =>
     set((s) => {

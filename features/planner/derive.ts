@@ -1,6 +1,10 @@
 import type { BuildingType } from "@/data/regulations/schema";
 import { generateDesigns, type DesignSet } from "@/features/designs/lib/generate";
-import { computeEnvelope, type Envelope } from "@/features/envelope/lib/compute-envelope";
+import { computeEnvelope, type Envelope, type KeepOut } from "@/features/envelope/lib/compute-envelope";
+import { analyseCollisions, NO_DEMOLITION, type CollisionAnalysis, type Demolition, type RestrictionSources } from "@/features/collisions/lib/collisions";
+import { collisionKeepOut, restrictionContext, type RestrictionContext } from "@/features/collisions/lib/keep-out";
+import { mappedRoadKeepOut } from "@/features/roads/lib/keep-out";
+import { analyseRoads, type MappedRoad, type RoadAnalysis } from "@/features/roads/lib/roads";
 import { MassingModel, sliceFloors, type Envelope3D, type FloorStack } from "@/features/envelope/lib/massing";
 import { measurePlot, orientedDimensions, type PlotMeasurements } from "@/features/plot/lib/measure";
 import { validatePlot, type PlotValidation } from "@/features/plot/lib/validate";
@@ -20,11 +24,17 @@ export interface SiteInputs {
   roadEdgeIndex: number;
   roadWidthM: number;
   buildingType: BuildingType;
+  /** Existing buildings on the plot marked for demolition / redevelopment. */
+  demolition?: Demolition;
 }
 
 export interface SiteContext {
   zoneMatch: ZoneMatch;
   nearestStationM: number | null;
+  /** Mapped public roads around the plot (OSM centrelines); null or absent while unknown. */
+  roads?: MappedRoad[] | null;
+  /** Mapped buildings, water, rail and restricted land around the plot; null or absent while unknown. */
+  restrictions?: RestrictionSources | null;
 }
 
 export interface DerivedSite {
@@ -35,6 +45,14 @@ export interface DerivedSite {
   /** The facts the rules were evaluated with (also handed to the design checker). */
   siteInput: SiteInput | null;
   envelopes: Partial<Record<ScenarioId, Envelope>>;
+  /** Overlaps with mapped public roads; null when no road data was available. */
+  roads: RoadAnalysis | null;
+  /** Space removed from the buildable area: verified roads through the plot (road and its setback) and mapped restrictions. */
+  keepOut: KeepOut[];
+  /** Collisions between the plot and mapped restrictions (Turf, lng/lat); null when the plot cannot be evaluated. */
+  collisions: CollisionAnalysis | null;
+  /** The same keep-out zones in local metres, for the design generator and checker. */
+  restrictions: RestrictionContext | undefined;
 }
 
 /** Accepted road right-of-way (m). Bangkok's widest roads are well under the upper bound. */
@@ -66,7 +84,7 @@ export function deriveSite(
 ): DerivedSite {
   const { measurements, validation } = pre;
   if (!measurements || !validation?.valid) {
-    return { measurements, validation, dimensions: null, evaluation: null, siteInput: null, envelopes: {} };
+    return { measurements, validation, dimensions: null, evaluation: null, siteInput: null, envelopes: {}, roads: null, keepOut: [], collisions: null, restrictions: undefined };
   }
   const edge = measurements.edges[inputs.roadEdgeIndex] ?? measurements.edges[0];
   const dims = orientedDimensions(measurements.local, edge.index);
@@ -84,9 +102,17 @@ export function deriveSite(
   // Every road-dependent rule (setbacks, sky plane, access) needs a real width: never evaluate a 0 m road.
   const widthIssue = roadWidthIssue(inputs.roadWidthM);
   if (widthIssue && !evaluation.blocking.length) evaluation = { ...evaluation, blocking: [widthIssue], scenarios: [] };
+  const roads = context.roads ? analyseRoads(measurements.local, measurements.projection, context.roads, edge.index, siteInput.roadWidthM) : null;
+  // Like the edge setbacks, the site envelope assumes the tiered road setback (a building over 2 storeys / 8 m).
+  // Mapped buildings, water, rail and restricted land on the plot (existing buildings marked for demolition excepted).
+  const collisions = inputs.plot ? analyseCollisions(inputs.plot, context.restrictions ?? null, inputs.demolition ?? NO_DEMOLITION) : null;
+  const restrictions = restrictionContext(collisions, measurements.projection);
+  const keepOut = evaluation.blocking.length
+    ? []
+    : [...mappedRoadKeepOut(measurements.local, roads?.verified, evaluation, true), ...collisionKeepOut(restrictions)];
   const envelopes: DerivedSite["envelopes"] = {};
-  for (const s of evaluation.scenarios) envelopes[s.id] = computeEnvelope(measurements.local, s);
-  return { measurements, validation, dimensions: { ...dims, frontageM: edge.lengthM }, evaluation, siteInput, envelopes };
+  for (const s of evaluation.scenarios) envelopes[s.id] = computeEnvelope(measurements.local, s, keepOut);
+  return { measurements, validation, dimensions: { ...dims, frontageM: edge.lengthM }, evaluation, siteInput, envelopes, roads, keepOut, collisions, restrictions };
 }
 
 export interface Massing {
@@ -105,7 +131,11 @@ export function deriveMassing(site: DerivedSite, scenarioId: ScenarioId, floorHe
   if (!measurements || !evaluation || evaluation.blocking.length) return null;
   const scenario = evaluation.scenarios.find((s) => s.id === scenarioId);
   if (!scenario?.available) return null;
-  const model = new MassingModel(measurements.local, scenario);
+  const model = new MassingModel(
+    measurements.local,
+    scenario,
+    site.keepOut.flatMap((k) => k.polygons),
+  );
   const envelope = model.envelope();
   return {
     scenarioId,
@@ -134,5 +164,5 @@ export function deriveDesigns(site: DerivedSite, floorHeightM: number): Designs 
   if (!floorHeightInRange(floorHeightM)) {
     return { designs: [], blocked: [`Floor-to-floor height must be between ${FLOOR_HEIGHT_RANGE_M.min} and ${FLOOR_HEIGHT_RANGE_M.max} m.`], origin, plot };
   }
-  return { ...generateDesigns({ plot, site: siteInput, evaluation, floorHeightM }), origin, plot };
+  return { ...generateDesigns({ plot, site: siteInput, evaluation, floorHeightM, roads: site.roads?.verified ?? [], restrictions: site.restrictions }), origin, plot };
 }

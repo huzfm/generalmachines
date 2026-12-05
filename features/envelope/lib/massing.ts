@@ -2,6 +2,7 @@ import { FillRule, intersectD, type PathsD } from "clipper2-ts";
 import type { Scenario } from "@/features/regulations/engine/types";
 import { area, signedArea } from "@/lib/geo/ring";
 import type { Polygon2, Ring2, Vec2 } from "@/types/geo";
+import { minus } from "./compute-envelope";
 import { applyEdgeSetbacks, groupPolygons, polygonArea } from "./setbacks";
 
 /**
@@ -128,9 +129,14 @@ export class MassingModel {
   readonly frame: RoadFrame;
   private bandCache = new Map<number, Polygon2[]>();
 
+  /**
+   * @param keepOut areas no floor may occupy at any height, beyond the edge setbacks (e.g. a mapped road through the
+   *   plot and its setback zone).
+   */
   constructor(
     readonly plot: Ring2,
     readonly scenario: MassingSpec,
+    readonly keepOut: Polygon2[] = [],
   ) {
     this.frame = roadFrame(plot, scenario.heightPlane.roadEdgeIndex);
   }
@@ -160,9 +166,12 @@ export class MassingModel {
   private bandFootprint(i: number): Polygon2[] {
     let fp = this.bandCache.get(i);
     if (!fp) {
-      fp = applyEdgeSetbacks(
-        this.plot,
-        this.scenario.bands[i].edgeSetbacks.map((e) => e.metres),
+      fp = minus(
+        applyEdgeSetbacks(
+          this.plot,
+          this.scenario.bands[i].edgeSetbacks.map((e) => e.metres),
+        ),
+        this.keepOut,
       );
       this.bandCache.set(i, fp);
     }

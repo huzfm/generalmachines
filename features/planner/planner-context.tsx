@@ -4,6 +4,9 @@ import { createContext, useContext, useDeferredValue, useEffect, useMemo, useSta
 import { useShallow } from "zustand/react/shallow";
 import type { ZoneMatch } from "@/features/regulations/engine/types";
 import { nearestStation, type Station } from "@/features/site-context/lib/stations";
+import { useRoadStore } from "@/features/roads/road-store";
+import { sourcesForPlot, useRestrictionStore } from "@/features/collisions/restriction-store";
+import { createLocalProjection } from "@/lib/geo/local-projection";
 import { matchPlotToZones } from "@/features/zoning/lib/zone-index";
 import { useSiteData, type SiteData } from "@/features/zoning/lib/use-site-data";
 import { usePlannerStore } from "@/store/planner-store";
@@ -68,7 +71,7 @@ function zoneLookup(data: SiteData, plot: LngLatRing) {
  */
 export function PlannerProvider({ children }: { children: ReactNode }) {
   const data = useSiteData();
-  const { plot, roadEdgeIndex, roadWidthM, buildingType, scenarioId, floorHeightM } = usePlannerStore(
+  const { plot, roadEdgeIndex, roadWidthM, buildingType, scenarioId, floorHeightM, demolition } = usePlannerStore(
     useShallow((s) => ({
       plot: s.plot,
       roadEdgeIndex: s.roadEdgeIndex,
@@ -76,6 +79,7 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
       buildingType: s.buildingType,
       scenarioId: s.scenarioId,
       floorHeightM: s.floorHeightM,
+      demolition: s.demolition,
     })),
   );
 
@@ -89,6 +93,17 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
 
   // Road width is typed; defer it so typing stays responsive.
   const deferredWidth = useDeferredValue(roadWidthM);
+  const mappedRoads = useRoadStore((s) => s.roads);
+  const restrictionData = useRestrictionStore(useShallow((s) => ({ buildings: s.buildings, tiles: s.tiles })));
+  // Restriction sources change only when new map data arrives, or when the plot leaves the area they cover.
+  const restrictions = useMemo(
+    () =>
+      sourcesForPlot(restrictionData, plot, (a, b) => {
+        const p = createLocalProjection(a).toLocal(b);
+        return Math.hypot(p.x, p.y);
+      }),
+    [restrictionData, plot],
+  );
 
   const siteResult = useMemo(() => {
     const zoneMatch: ZoneMatch =
@@ -99,13 +114,13 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
       "Rule evaluation",
       () =>
         deriveSite(
-          { plot, roadEdgeIndex, roadWidthM: deferredWidth, buildingType },
-          { zoneMatch, nearestStationM: lookup?.station?.distanceM ?? null },
+          { plot, roadEdgeIndex, roadWidthM: deferredWidth, buildingType, demolition },
+          { zoneMatch, nearestStationM: lookup?.station?.distanceM ?? null, roads: mappedRoads, restrictions },
           pre,
         ),
-      { ...pre, dimensions: null, evaluation: null, siteInput: null, envelopes: {} } as DerivedSite,
+      { ...pre, dimensions: null, evaluation: null, siteInput: null, envelopes: {}, roads: null, keepOut: [], collisions: null, restrictions: undefined } as DerivedSite,
     );
-  }, [plot, pre, roadEdgeIndex, deferredWidth, buildingType, lookup, data.status]);
+  }, [plot, pre, roadEdgeIndex, deferredWidth, buildingType, demolition, lookup, data.status, mappedRoads, restrictions]);
   const site = siteResult.value;
 
   const massingInputs = useMemo(() => ({ site, scenarioId, floorHeightM }), [site, scenarioId, floorHeightM]);

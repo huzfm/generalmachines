@@ -46,7 +46,7 @@ const ramp = (r: { low: string; high: string }, height: ExpressionSpecification)
   r.high,
 ];
 
-export const contextBuildingColour: ExpressionSpecification = [
+const heightRamp: ExpressionSpecification = [
   "match",
   ["get", "heightSource"],
   "recorded",
@@ -54,6 +54,27 @@ export const contextBuildingColour: ExpressionSpecification = [
   "levels",
   ramp(HEIGHT_SOURCE_RAMPS.levels, ["get", "heightM"]),
   HEIGHT_SOURCE_RAMPS.default.low,
+];
+
+/** Facade colour: the OSM `building:colour` where mapped, otherwise the height-source ramp. */
+export const contextBuildingColour: ExpressionSpecification = ["coalesce", ["get", "colour"], heightRamp];
+
+/** Layer ids of the OSM surroundings: buildings with a known height, and those drawn at the nominal height. */
+export const CONTEXT_LAYER_ID = "context-3d";
+export const CONTEXT_UNKNOWN_LAYER_ID = "context-3d-unknown";
+/** Buildings with no height in OSM are drawn see-through, so they never read as measured volumes. */
+export const UNKNOWN_HEIGHT_OPACITY = 0.55;
+
+/** Mapped trees (OSM `natural=tree`): flat crowns on the ground at their recorded or assumed diameter. */
+export const TREE_COLOUR = "#5f8f45";
+export const treeRadius: ExpressionSpecification = [
+  "interpolate",
+  ["exponential", 2],
+  ["zoom"],
+  12,
+  ["max", 0.6, ["*", ["get", "crownM"], 0.0135]],
+  20,
+  ["*", ["get", "crownM"], 3.45],
 ];
 
 /** Shared look for every extruded building on the map. */
@@ -67,7 +88,19 @@ export const EXCLUSION_COLOURS: Record<string, string> = {
   "bc.road-setback": "#ef4444",
   "bc.openings": "#f59e0b",
   "bc.around": "#a855f7",
+  "road.mapped-surface": "#52525b",
+  "road.mapped-setback": "#f43f5e",
+  "collision.building": "#dc2626",
+  "collision.water": "#b91c1c",
+  "collision.rail": "#991b1b",
+  "collision.restricted": "#7f1d1d",
 };
+
+/** Collision overlay: mapped restrictions on the plot. Red = kept clear; slate = marked for demolition; amber = advisory. */
+export const COLLISION_COLOURS = { "keep-out": "#dc2626", demolish: "#64748b", advisory: "#d97706" } as const;
+
+/** Road right-of-way lines drawn by the road-overlap check. */
+export const ROAD_ROW_COLOURS = { entered: "#2563eb", estimated: "#71717a", verified: "#3f3f46", possible: "#ea580c" } as const;
 
 /** Plan colours by land-use category (approximate legend colours of the 2013 plan). */
 export const zoneColourExpression: ExpressionSpecification = [
@@ -125,6 +158,49 @@ export function addFallbackBuildings(map: MapLibreMap, before?: string) {
   );
 }
 
+/**
+ * Optional aerial imagery: Esri World Imagery (Maxar, Earthstar Geographics and others). Used under Esri's terms
+ * for this non-commercial feasibility aid, with the attribution shown on the map; a production deployment would
+ * use an ArcGIS Location Platform key. The imagery is in Web Mercator like the map, but it is orthorectified to
+ * the ground, so tall buildings lean and OSM outlines can sit a few metres off their roofs.
+ */
+export const SATELLITE_SOURCE_ID = "satellite";
+export const SATELLITE_LAYER_ID = "satellite-imagery";
+export const SATELLITE_ATTRIBUTION =
+  'Imagery <a href="https://www.esri.com/" target="_blank" rel="noreferrer">© Esri</a>, Maxar, Earthstar Geographics, and the GIS User Community';
+
+export function addSatelliteLayer(map: MapLibreMap) {
+  if (map.getSource(SATELLITE_SOURCE_ID)) return;
+  map.addSource(SATELLITE_SOURCE_ID, {
+    type: "raster",
+    tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+    tileSize: 256,
+    maxzoom: 19,
+    attribution: SATELLITE_ATTRIBUTION,
+  });
+  // Directly above the background, below every vector layer.
+  const above = map.getStyle().layers.find((l) => l.type !== "background")?.id;
+  map.addLayer(
+    { id: SATELLITE_LAYER_ID, type: "raster", source: SATELLITE_SOURCE_ID, layout: { visibility: "none" }, paint: { "raster-fade-duration": 150, "raster-saturation": -0.1, "raster-contrast": 0.05 } },
+    above,
+  );
+}
+
+/**
+ * Switch between the drawn basemap and aerial imagery. With imagery on, the basemap's own fills and lines are
+ * hidden (the photo shows the real ground, roads and trees); its labels stay, and so do all of this app's
+ * layers. `basemapLayerIds` are the style's layers before the app added its own.
+ */
+export function setSatellite(map: MapLibreMap, on: boolean, basemapLayerIds: string[]) {
+  if (!map.getLayer(SATELLITE_LAYER_ID)) return;
+  map.setLayoutProperty(SATELLITE_LAYER_ID, "visibility", on ? "visible" : "none");
+  for (const id of basemapLayerIds) {
+    const layer = map.getLayer(id);
+    if (!layer || layer.type === "symbol" || layer.type === "background") continue;
+    map.setLayoutProperty(id, "visibility", on ? "none" : "visible");
+  }
+}
+
 /** Road width in pixels for a carriageway of `m` metres, at Bangkok's latitude (exponential with zoom, so it stays to scale). */
 const metres = (m: number, minPx = 0.5): ExpressionSpecification => [
   "interpolate",
@@ -156,7 +232,8 @@ export function applyRealisticBasemap(map: MapLibreMap) {
     ["building", "fill-color", "#ddd6cb"],
     ["building", "fill-outline-color", "#cfc6b8"],
     ["highway_path", "line-color", "#f6f2ea"],
-    ["highway_minor", "line-color", "#b9b9b6"],
+    ["highway_path", "line-width", metres(2, 0.5)],
+    ["highway_minor", "line-color", "#b3b3af"],
     ["highway_minor", "line-width", metres(7)],
     ["highway_major_casing", "line-color", "#f4f1ea"],
     ["highway_major_casing", "line-width", metres(22, 1)],
@@ -170,8 +247,9 @@ export function applyRealisticBasemap(map: MapLibreMap) {
     ["highway_motorway_bridge_casing", "line-width", metres(30, 1.2)],
     ["highway_motorway_bridge_inner", "line-color", "#8d8d8a"],
     ["highway_motorway_bridge_inner", "line-width", metres(26, 1)],
-    ["railway_transit", "line-color", "#9ca3af"],
-    ["railway", "line-color", "#9ca3af"],
+    ["railway_transit", "line-color", "#7c818a"],
+    ["railway_transit", "line-width", metres(9, 1)],
+    ["railway", "line-color", "#8b9098"],
     ["highway-name-minor", "text-color", "#f8fafc"],
     ["highway-name-minor", "text-halo-color", "#6b7280"],
     ["highway-name-major", "text-color", "#f8fafc"],
@@ -181,7 +259,8 @@ export function applyRealisticBasemap(map: MapLibreMap) {
     if (map.getLayer(layer)) map.setPaintProperty(layer, property, value);
   }
   // Sunlight from the south-west, high in the sky: walls facing it are bright, the others shaded.
-  map.setLight({ anchor: "map", position: [1.5, 210, 35], color: "#fffaf0", intensity: 0.32 });
+  // Radial 1.5, azimuth 210° (from the south-south-west), 35° from vertical: a late-morning tropical sun.
+  map.setLight({ anchor: "map", position: [1.5, 210, 35], color: "#fff6e5", intensity: 0.36 });
   map.setSky({
     "sky-color": "#a9cbe8",
     "horizon-color": "#e9eef2",

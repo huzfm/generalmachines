@@ -8,7 +8,12 @@ import { TerraDraw, TerraDrawPolygonMode, TerraDrawSelectMode, ValidateNotSelfIn
 import { TerraDrawMapLibreGLAdapter } from "terra-draw-maplibre-gl-adapter";
 import { usePlanner } from "@/features/planner/planner-context";
 import { loadContextBuildings } from "@/features/site-context/lib/building-snapshot";
-import type { ContextBuildings } from "@/features/site-context/lib/context-buildings";
+import { collectRoads, roadsSignature, type TileLineFeature } from "@/features/roads/lib/collect";
+import { useRoadStore } from "@/features/roads/road-store";
+import { buildingRestrictions, collectTileRestrictions, restrictionsSignature } from "@/features/collisions/lib/collect";
+import { polygonRestriction } from "@/features/collisions/lib/collisions";
+import { useRestrictionStore } from "@/features/collisions/restriction-store";
+import type { ContextBuildings, ContextTrees } from "@/features/site-context/lib/context-buildings";
 import { distanceToPolygon } from "@/features/site-context/lib/stations";
 import { DesignScene } from "@/features/viewer/lib/design-scene";
 import { MassingScene } from "@/features/viewer/lib/massing-scene";
@@ -28,6 +33,15 @@ import {
   BUILDING_EXTRUSION_PAINT,
   applyRealisticBasemap,
   contextBuildingColour,
+  CONTEXT_LAYER_ID,
+  CONTEXT_UNKNOWN_LAYER_ID,
+  UNKNOWN_HEIGHT_OPACITY,
+  TREE_COLOUR,
+  ROAD_ROW_COLOURS,
+  COLLISION_COLOURS,
+  treeRadius,
+  addSatelliteLayer,
+  setSatellite,
   addFallbackBuildings,
   zoneColourExpression,
   zoneLatinLabel,
@@ -107,6 +121,9 @@ export default function SiteMap() {
   const [contextStatus, setContextStatus] = useState<ContextStatus>({ state: "idle" });
   const lastFetchRef = useRef<LngLat | null>(null);
   const [contextFc, setContextFc] = useState<ContextBuildings | null>(null);
+  const [contextTrees, setContextTrees] = useState<ContextTrees | null>(null);
+  /** The basemap's own layers (before this app added any), hidden under aerial imagery. */
+  const basemapLayerIdsRef = useRef<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
 
   const planner = usePlanner();
@@ -168,7 +185,9 @@ export default function SiteMap() {
     map.once("load", () => {
       clearTimeout(loadTimer);
       const beforeSymbols = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
+      basemapLayerIdsRef.current = map.getStyle().layers.map((l) => l.id);
       applyRealisticBasemap(map);
+      addSatelliteLayer(map);
 
       // Zoning: fill under labels, outline, and Latin zone codes (basemap fonts lack Thai glyphs).
       map.addSource("zoning", { type: "geojson", data: EMPTY });
@@ -185,15 +204,50 @@ export default function SiteMap() {
 
       addFallbackBuildings(map, beforeSymbols);
       map.addSource("context", { type: "geojson", data: EMPTY });
+      map.addSource("context-trees", { type: "geojson", data: EMPTY });
+      map.addLayer(
+        {
+          id: "context-trees",
+          type: "circle",
+          source: "context-trees",
+          minzoom: 14,
+          paint: {
+            "circle-color": TREE_COLOUR,
+            "circle-radius": treeRadius,
+            "circle-opacity": 0.85,
+            "circle-blur": 0.15,
+            "circle-stroke-color": "#3f6b2c",
+            "circle-stroke-width": 0.6,
+            "circle-pitch-alignment": "map",
+            "circle-pitch-scale": "map",
+          },
+        },
+        beforeSymbols,
+      );
+      // Buildings with a height from OSM (recorded, or from floors) are solid; those with none are see-through.
       map.addLayer({
-        id: "context-3d",
+        id: CONTEXT_LAYER_ID,
         type: "fill-extrusion",
         source: "context",
+        filter: ["!=", ["get", "heightSource"], "default"],
         paint: {
           "fill-extrusion-color": contextBuildingColour,
           "fill-extrusion-height": ["get", "heightM"],
           "fill-extrusion-base": ["get", "minHeightM"],
           ...BUILDING_EXTRUSION_PAINT,
+        },
+      });
+      map.addLayer({
+        id: CONTEXT_UNKNOWN_LAYER_ID,
+        type: "fill-extrusion",
+        source: "context",
+        filter: ["==", ["get", "heightSource"], "default"],
+        paint: {
+          "fill-extrusion-color": contextBuildingColour,
+          "fill-extrusion-height": ["get", "heightM"],
+          "fill-extrusion-base": ["get", "minHeightM"],
+          ...BUILDING_EXTRUSION_PAINT,
+          "fill-extrusion-opacity": UNKNOWN_HEIGHT_OPACITY,
         },
       });
 
@@ -210,6 +264,50 @@ export default function SiteMap() {
         type: "fill",
         source: "exclusions",
         paint: { "fill-color": ["match", ["get", "ruleId"], ...Object.entries(EXCLUSION_COLOURS).flat(), "#71717a"] as unknown as maplibregl.ExpressionSpecification, "fill-opacity": 0.35 },
+      });
+      // Collision check: mapped restrictions on the plot. Red = kept clear; slate dashed = marked for demolition;
+      // amber dashed = advisory (boundary slivers, ponds).
+      map.addSource("collision", { type: "geojson", data: EMPTY });
+      map.addLayer({
+        id: "collision-fill",
+        type: "fill",
+        source: "collision",
+        filter: ["==", ["get", "treatment"], "keep-out"],
+        paint: { "fill-color": COLLISION_COLOURS["keep-out"], "fill-opacity": 0.5 },
+      });
+      map.addLayer({
+        id: "collision-line",
+        type: "line",
+        source: "collision",
+        paint: {
+          "line-color": ["match", ["get", "treatment"], "keep-out", COLLISION_COLOURS["keep-out"], "demolish", COLLISION_COLOURS.demolish, COLLISION_COLOURS.advisory],
+          "line-width": ["match", ["get", "treatment"], "keep-out", 2.5, 2],
+          "line-dasharray": [2, 1.5],
+        },
+      });
+      // Road-overlap check: estimated right-of-way lines (dashed) and the part of the plot they cover.
+      map.addSource("road-overlap", { type: "geojson", data: EMPTY });
+      map.addLayer({
+        id: "road-overlap-fill",
+        type: "fill",
+        source: "road-overlap",
+        paint: {
+          "fill-color": ["match", ["get", "kind"], "verified", ROAD_ROW_COLOURS.verified, ROAD_ROW_COLOURS.possible],
+          "fill-opacity": ["match", ["get", "kind"], "verified", 0.45, 0.3],
+        },
+      });
+      map.addSource("road-row", { type: "geojson", data: EMPTY });
+      map.addLayer({
+        id: "road-row-line",
+        type: "line",
+        source: "road-row",
+        minzoom: 15,
+        paint: {
+          "line-color": ["match", ["get", "width"], "entered", ROAD_ROW_COLOURS.entered, ROAD_ROW_COLOURS.estimated],
+          "line-width": 1.5,
+          "line-dasharray": [3, 2],
+          "line-opacity": 0.9,
+        },
       });
       map.addSource("footprint", { type: "geojson", data: EMPTY });
       map.addLayer({ id: "footprint-fill", type: "fill", source: "footprint", paint: { "fill-color": "#16a34a", "fill-opacity": 0.35 } });
@@ -344,12 +442,20 @@ export default function SiteMap() {
       // Until OSM buildings arrive, show the basemap's own buildings rather than an empty city.
       if (!contextLoadedRef.current) setVisible(map, [FALLBACK_BUILDINGS_LAYER_ID], true);
       loadContextBuildings(center, CONTEXT_RADIUS_M, ctrl.signal).then(
-        ({ fc, source }) => {
+        ({ buildings: fc, trees, source }) => {
           setContextFc(fc);
+          setContextTrees(trees);
           contextLoadedRef.current = true;
+          useRestrictionStore.getState().setBuildings({
+            status: "ready",
+            items: buildingRestrictions(fc),
+            origin: source.kind === "snapshot" ? "OpenStreetMap (bundled snapshot)" : "OpenStreetMap (Overpass, live)",
+            center,
+            radiusM: CONTEXT_RADIUS_M,
+          });
           const counts = { recorded: 0, levels: 0, default: 0 };
           for (const f of fc.features) counts[f.properties.heightSource]++;
-          setContextStatus({ state: "ready", counts, source });
+          setContextStatus({ state: "ready", counts, source, trees: trees.features.length, parts: fc.features.filter((f) => f.properties.part).length });
           setVisible(map, [FALLBACK_BUILDINGS_LAYER_ID], false);
         },
         (err: Error) => {
@@ -357,6 +463,8 @@ export default function SiteMap() {
           lastFetchRef.current = null; // retry on next move
           contextLoadedRef.current = false;
           setContextStatus({ state: "error", message: err.message });
+          // The basemap's building outlines are used for the collision check instead (see the tile collection below).
+          useRestrictionStore.getState().setBuildings({ status: "unavailable", items: [], origin: "", center: null, radiusM: 0 });
           // Fall back to the basemap's building heights, labelled as unverified.
           setVisible(map, [FALLBACK_BUILDINGS_LAYER_ID], true);
         },
@@ -375,6 +483,7 @@ export default function SiteMap() {
 
   // ── Existing buildings standing on the plot are drawn flat, so the proposal reads clearly ──
   const plotForContext = usePlannerStore((s) => s.plot);
+  const demolition = usePlannerStore((s) => s.demolition);
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map || !contextFc) return;
@@ -387,7 +496,9 @@ export default function SiteMap() {
         for (const f of contextFc.features) {
           const pts = f.geometry.coordinates[0];
           const c: LngLat = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
-          (ring.length > 3 && insideRing(c, ring) ? onPlot : around).push(f);
+          // Only buildings marked for demolition / redevelopment are flattened; the others stay standing (and kept clear).
+          const marked = demolition.all || demolition.ids.includes(`osm:${f.properties.osmId}`);
+          (marked && ring.length > 3 && insideRing(c, ring) ? onPlot : around).push(f);
         }
         setData(map, "context", { type: "FeatureCollection", features: around } as unknown as FeatureCollection);
         setData(map, "context-onplot", { type: "FeatureCollection", features: onPlot } as unknown as FeatureCollection);
@@ -395,7 +506,81 @@ export default function SiteMap() {
       plotForContext ? 250 : 0,
     );
     return () => clearTimeout(t);
-  }, [ready, contextFc, plotForContext]);
+  }, [ready, contextFc, plotForContext, demolition]);
+
+  // ── Mapped public roads near the plot, for the road-overlap check ──────────
+  // Read from the basemap's own vector tiles (OSM centrelines), once tiles around the plot are loaded.
+  const setMappedRoads = useRoadStore((s) => s.setRoads);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    let sig = "";
+    let tileSig = "";
+    let buildingSig = "";
+    const collect = () => {
+      const ring = plotForContext;
+      if (!ring || ring.length < 3) {
+        sig = "";
+        setMappedRoads(null);
+        return;
+      }
+      const lngs = ring.map((p) => p[0]);
+      const lats = ring.map((p) => p[1]);
+      const pad = 0.0008; // ~90 m: a wide road's half-width plus a margin
+      const bbox: [number, number, number, number] = [Math.min(...lngs) - pad, Math.min(...lats) - pad, Math.max(...lngs) + pad, Math.max(...lats) + pad];
+      // Only trust tiles that cover the whole plot: otherwise the result is unknown, not "no roads".
+      const view = map.getBounds();
+      if (!view.contains([bbox[0], bbox[1]]) || !view.contains([bbox[2], bbox[3]]) || map.getZoom() < 14) return;
+      const source = Object.entries(map.getStyle().sources).find(([, src]) => src.type === "vector")?.[0];
+      if (!source) return;
+      const q = (sourceLayer: string) => map.querySourceFeatures(source, { sourceLayer }) as unknown as TileLineFeature[];
+      const roads = collectRoads(q("transportation"), q("transportation_name"), bbox);
+      const next = roadsSignature(roads);
+      if (next !== sig) {
+        sig = next;
+        setMappedRoads(roads);
+      }
+      // Water, rail and restricted land for the collision check, from the same tiles.
+      const store = useRestrictionStore.getState();
+      const tiles = collectTileRestrictions(q, bbox);
+      const tsig = restrictionsSignature(tiles);
+      if (tsig !== tileSig || store.tiles.status !== "ready") {
+        tileSig = tsig;
+        store.setTiles({ status: "ready", items: tiles });
+      }
+      // No OSM building data: fall back to the basemap's building outlines (also OSM, via OpenMapTiles).
+      if (store.buildings.status === "unavailable" || store.buildings.origin.startsWith("Basemap")) {
+        const items = q("building").flatMap((f, i) => {
+          const polys = f.geometry.type === "Polygon" ? [f.geometry.coordinates as LngLat[][]] : f.geometry.type === "MultiPolygon" ? (f.geometry.coordinates as LngLat[][][]) : [];
+          return polys.flatMap((rings, k) => {
+            const r = rings[0]?.[0];
+            const inside = r && r[0] >= bbox[0] && r[0] <= bbox[2] && r[1] >= bbox[1] && r[1] <= bbox[3];
+            const item = inside ? polygonRestriction(`tile:${r[0].toFixed(6)},${r[1].toFixed(6)}:${i}.${k}`, "building", "Building (basemap outline)", rings) : null;
+            return item ? [item] : [];
+          });
+        });
+        const bsig = restrictionsSignature(items);
+        if (bsig !== buildingSig) {
+          buildingSig = bsig;
+          store.setBuildings({ status: "ready", items, origin: "Basemap building outlines (OpenMapTiles)", center: null, radiusM: 0 });
+        }
+      }
+    };
+    // The previous roads stay until the new ones are read: a dragged plot keeps its neighbours, with no flicker.
+    const t = setTimeout(collect, 300);
+    map.on("idle", collect);
+    return () => {
+      clearTimeout(t);
+      map.off("idle", collect);
+    };
+  }, [ready, plotForContext, setMappedRoads]);
+
+  // ── Mapped trees (OSM natural=tree) ─────────────────────────────────────
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    setData(map, "context-trees", (contextTrees ?? { type: "FeatureCollection", features: [] }) as unknown as FeatureCollection);
+  }, [ready, contextTrees]);
 
   // ── Zoning + stations data ───────────────────────────────────────────────
   const siteData = planner.data.status === "ready" ? planner.data.data : null;
@@ -458,15 +643,62 @@ export default function SiteMap() {
     setData(map, "footprint", { type: "FeatureCollection", features: polysToFeatures(env.footprints, toLL, {}) });
   }, [ready, measurements, envelopes, evaluation, roadEdgeIndex, scenarioId]);
 
+  // ── Road-overlap check on the map ─────────────────────────────────────────
+  const roadAnalysis = planner.roads;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    if (!measurements || !roadAnalysis) {
+      setData(map, "road-row", EMPTY);
+      setData(map, "road-overlap", EMPTY);
+      return;
+    }
+    const toLL = measurements.projection.toLngLat;
+    // Right-of-way boundaries: the outline of each corridor (centreline ± half the width).
+    const row = roadAnalysis.roads.flatMap(({ road, corridor }) =>
+      corridor.flatMap((p) =>
+        [p.outer, ...p.holes].map((r) => ({
+          type: "Feature" as const,
+          properties: { width: road.widthSource, label: road.label },
+          geometry: { type: "LineString" as const, coordinates: [...r, r[0]].map(toLL) },
+        })),
+      ),
+    );
+    setData(map, "road-row", { type: "FeatureCollection", features: row } as unknown as FeatureCollection);
+    setData(map, "road-overlap", {
+      type: "FeatureCollection",
+      features: roadAnalysis.overlaps.flatMap((o) => polysToFeatures(o.polygons, toLL, { kind: o.kind })),
+    } as unknown as FeatureCollection);
+  }, [ready, measurements, roadAnalysis]);
+
+  // ── Collision check on the map: mapped restrictions on the plot ───────────
+  const collisions = planner.collisions;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    setData(map, "collision", {
+      type: "FeatureCollection",
+      features: (collisions?.items ?? []).flatMap((i) =>
+        i.overlap.map((coordinates) => ({
+          type: "Feature" as const,
+          properties: { treatment: i.treatment, kind: i.kind, label: i.label },
+          geometry: { type: "Polygon" as const, coordinates },
+        })),
+      ),
+    } as unknown as FeatureCollection);
+  }, [ready, collisions]);
+
   // ── Layer visibility ─────────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map) return;
     setVisible(map, ["zoning-fill", "zoning-line", "zoning-label"], layers.zoning);
-    setVisible(map, ["edges-line", "edges-label"], layers.roadEdge);
+    setVisible(map, ["edges-line", "edges-label", "road-row-line", "road-overlap-fill"], layers.roadEdge);
     setVisible(map, ["footprint-fill", "footprint-line"], layers.footprint);
     setVisible(map, ["stations-dot", "stations-label"], layers.stations);
-    setVisible(map, ["context-3d", "context-onplot-line"], layers.context);
+    setVisible(map, [CONTEXT_LAYER_ID, CONTEXT_UNKNOWN_LAYER_ID, "context-onplot-line"], layers.context);
+    setVisible(map, ["context-trees"], layers.trees);
+    setSatellite(map, layers.satellite, basemapLayerIdsRef.current);
     setVisible(map, ["plot-outline-line"], layers.plot);
     // A rule selected in the sidebar is always shown and the others fade.
     const on = Object.entries(layers.rules).filter(([k, v]) => v || k === highlightRuleId).map(([k]) => k);

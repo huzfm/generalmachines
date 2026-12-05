@@ -14,8 +14,10 @@ import { Term } from "./term";
 
 /** Load the example plot with its road edge and (assumed) road width. */
 export function loadExampleSite() {
-  const { send, setRoadEdgeIndex, setRoadWidthM, setBuildingType } = usePlannerStore.getState();
+  const { send, setRoadEdgeIndex, setRoadWidthM, setBuildingType, setDemolishAll } = usePlannerStore.getState();
   send({ kind: "load-plot", plot: EXAMPLE_SITE.plot });
+  // The example is a redevelopment site: its existing buildings are marked for demolition (shown, and reversible).
+  setDemolishAll(EXAMPLE_SITE.redevelopment);
   setRoadEdgeIndex(EXAMPLE_SITE.roadEdgeIndex);
   setRoadWidthM(EXAMPLE_SITE.roadWidthM);
   setBuildingType("condo");

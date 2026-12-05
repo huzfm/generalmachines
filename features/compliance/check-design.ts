@@ -17,6 +17,10 @@ import type { EdgeSetback, SiteEvaluation, SiteInput } from "@/features/regulati
 import { areaOutside, distanceToSegment, totalArea, unionPolygons } from "@/lib/geo/polygons";
 import { area } from "@/lib/geo/ring";
 import type { Ring2 } from "@/types/geo";
+import { mappedRoadKeepOut } from "@/features/roads/lib/keep-out";
+import type { LocalRoad } from "@/features/roads/lib/roads";
+import { RESTRICTION_LABEL } from "@/features/collisions/lib/collisions";
+import type { RestrictionContext } from "@/features/collisions/lib/keep-out";
 
 /**
  * Independent compliance checker.
@@ -34,6 +38,10 @@ export interface ComplianceContext {
   site: SiteInput;
   /** Site-level results only: zone, use permission, blocking reasons. */
   evaluation: SiteEvaluation;
+  /** Mapped public roads whose centreline runs through the plot (verified overlaps). */
+  roads?: LocalRoad[];
+  /** Mapped buildings, water, rail and restricted land on the plot (keep-out zones, local metres). */
+  restrictions?: RestrictionContext;
 }
 
 const TOL_M = 0.02; // Clipper arc tolerance (0.01 m) plus rounding
@@ -549,6 +557,81 @@ export function checkDesign(ctx: ComplianceContext, g: DesignGeometry): Complian
     conditions: "Combines all setbacks above and the sky plane.",
     floors: outsideEnv,
   });
+
+  // ── Mapped public roads through the plot ─────────────────────────────────
+  {
+    const road = requireRule(rules, "bc.road-setback", "road-setback-tiers").params;
+    const ex = road.exemptResidential;
+    const exempt = b.residential && b.storeys <= ex.maxStoreys && b.heightM <= ex.maxHeightM && b.gfaM2 <= ex.maxAreaM2;
+    const tiered = !exempt && (b.storeys > road.appliesAboveStoreys || b.heightM > road.appliesAboveHeightM || b.cls.large);
+    const keep = mappedRoadKeepOut(plot, ctx.roads, ev, tiered);
+    const zone = keep.flatMap((k) => k.polygons);
+    const onRoad: number[] = [];
+    let worst = 0;
+    for (const f of g.floors) {
+      const inside = totalArea(f.footprints) - areaOutside(f.footprints, zone);
+      worst = Math.max(worst, inside);
+      if (inside > TOL_M2) onRoad.push(f.index);
+    }
+    const names = (ctx.roads ?? []).map((r) => `${r.label} (${fmtM(r.widthM)} wide, ${r.widthSource === "entered" ? "as entered" : "estimated"})`).join(", ");
+    push({
+      id: "road-clear",
+      ruleId: "bc.road-setback",
+      category: "geometry",
+      name: "No floor on a mapped public road or in its road setback",
+      required: ctx.roads?.length ? "0 m² on the road or within its ข้อ 50 setback" : "—",
+      actual: ctx.roads?.length ? `${fmtM2(worst)} (worst floor)` : "No mapped road crosses the plot",
+      unit: "m²",
+      status: !ctx.roads?.length ? "not-applicable" : onRoad.length ? "fail" : "pass",
+      explanation: ctx.roads?.length
+        ? `A mapped road runs through the plot: ${names}. Its position is OSM data; its boundary is the centreline ± half the width.`
+        : "No mapped road centreline runs through the plot. Roads beside the plot are covered by the road-edge setback.",
+      method: "Keep-out zone rebuilt here from the road centrelines: corridor of half the road width plus the road setback for this building's measured height and class; area of each floor inside it.",
+      conditions: "Road widths not entered by the user are estimated from the road class.",
+      floors: onRoad,
+    });
+  }
+
+  // ── Mapped restrictions: existing buildings, water, rail, restricted land ──
+  {
+    const r = ctx.restrictions;
+    const zones = (r?.zones ?? []).filter((z) => z.polygons.length);
+    const hits: string[] = [];
+    const floors = new Set<number>();
+    let worst = 0;
+    for (const z of zones) {
+      let kindWorst = 0;
+      for (const f of g.floors) {
+        const inside = totalArea(f.footprints) - areaOutside(f.footprints, z.polygons);
+        kindWorst = Math.max(kindWorst, inside);
+        if (inside > TOL_M2) floors.add(f.index);
+      }
+      worst = Math.max(worst, kindWorst);
+      if (kindWorst > TOL_M2) hits.push(`${RESTRICTION_LABEL[z.kind].toLowerCase()} (${fmtM2(kindWorst)}: ${z.labels.slice(0, 3).join(", ")})`);
+    }
+    const incomplete = !r || r.status.buildings !== "ready" || r.status.tiles !== "ready";
+    const onPlot = zones.map((z) => `${RESTRICTION_LABEL[z.kind].toLowerCase()} ${fmtM2(totalArea(z.polygons))}`).join(", ");
+    const demolished = r?.demolished.length ? ` ${r.demolished.length} existing building(s) marked for demolition / redevelopment are allowed to be built over.` : "";
+    push({
+      id: "collision-clear",
+      ruleId: null,
+      category: "geometry",
+      name: "No floor on a mapped existing building, water body, railway or restricted land",
+      required: "0 m² overlapping a mapped restriction",
+      actual: hits.length ? `${fmtM2(worst)} (worst floor)` : zones.length ? `0 m² (on the plot: ${onPlot})` : "No mapped restriction on the plot",
+      unit: "m²",
+      status: hits.length ? "fail" : incomplete ? "unknown" : "pass",
+      explanation: hits.length
+        ? `The building overlaps ${hits.join("; ")}. Mark an existing building for demolition if it is to be redeveloped; water, rail and restricted land cannot be built on.${demolished}`
+        : incomplete
+          ? `Not every map source around the plot was loaded (${!r ? "no data" : [r.status.buildings !== "ready" && "existing buildings", r.status.tiles !== "ready" && "water / rail"].filter(Boolean).join(", ")}), so overlaps cannot be ruled out.${demolished}`
+          : `Clear of every mapped restriction.${demolished}`,
+      method: "Area of each floor inside the keep-out zones (plot ∩ mapped feature, found with Turf.js in lng/lat and converted to the plot's local metres).",
+      conditions:
+        "MAPPED, not legally verified: OpenStreetMap / OpenMapTiles positions, good to a few metres; canal and railway widths are assumed. A cadastral survey is needed for legal boundaries. Any legal setback from a waterway or railway is not modelled.",
+      floors: [...floors].sort((a, b) => a - b),
+    });
+  }
 
   // ── Known rules that are not modelled ────────────────────────────────────
   const other = rules.find((r) => r.id === "bc.other-unsupported");

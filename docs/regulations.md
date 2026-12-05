@@ -22,7 +22,8 @@ shown below. Assumptions and conflicts are in [assumptions.md](./assumptions.md)
 
 Example site: an illustrative 4,504 m² plot on Soi Sukhumvit 63 (Ekkamai, Watthana), which lies wholly inside ย.9 among
 tall residential buildings. With an assumed 20 m right-of-way it allows a high-rise, so the two concepts differ in kind
-(a 36-storey tower and a 4-storey courtyard block). A smaller plot on Soi Ari 4 (Phaya Thai, 8 m soi) is kept as a test
+(a 45-storey tower and a 5-storey block). OSM maps a public soi (Soi Ekkamai 17) through this illustrative outline: the app flags it and keeps
+the soi and its road setback clear, which is why the concepts sit on the two pieces either side of it. A smaller plot on Soi Ari 4 (Phaya Thai, 8 m soi) is kept as a test
 fixture for the low-rise-only case.
 
 ## 2. Sources
@@ -101,7 +102,7 @@ works it out at full FAR.
 ## 5. Map and data
 
 - **Basemap**: OpenFreeMap Positron vector tiles (OpenMapTiles schema, © OpenStreetMap contributors). Attribution is shown on the map.
-- **Surrounding buildings**: OpenStreetMap buildings within 350 m (ODbL), from a snapshot stored with the app for every area within ~550 m of
+- **Surrounding buildings**: OpenStreetMap buildings, building parts, multipolygon buildings and mapped trees within 350 m (ODbL), from a snapshot stored with the app for every area within ~550 m of
   ย.9 (`public/data/osm-buildings/`, produced by `scripts/data/fetch-context-buildings.mjs`), and live from Overpass elsewhere. Each building
   is coloured by height source: recorded `height`, estimated from `building:levels` × 3 m, or no data (6 m). If neither source is available,
   the basemap's extrusions are shown and labelled as unverified.
